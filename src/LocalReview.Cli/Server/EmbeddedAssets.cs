@@ -9,6 +9,9 @@ public static class EmbeddedAssets {
         ("wwwroot/index.html", "/", "text/html; charset=utf-8"),
         ("wwwroot/app.css", "/app.css", "text/css; charset=utf-8"),
         ("wwwroot/app.js", "/app.js", "text/javascript; charset=utf-8"),
+        ("wwwroot/vendor/highlight.min.js", "/vendor/highlight.min.js", "text/javascript; charset=utf-8"),
+        ("wwwroot/vendor/powershell.min.js", "/vendor/powershell.min.js", "text/javascript; charset=utf-8"),
+        ("wwwroot/vendor/cshtml-razor.min.js", "/vendor/cshtml-razor.min.js", "text/javascript; charset=utf-8"),
     ];
 
     /// <summary>UI のファイルの配信エンドポイントを登録する。</summary>

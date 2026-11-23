@@ -81,3 +81,7 @@ dotnet test
 ```
 
 設計は [docs/design.md](docs/design.md) にまとめている。
+
+## サードパーティのライセンス
+
+UI のシンタックスハイライトに highlight.js（BSD-3-Clause）と highlightjs-cshtml-razor（CC0-1.0）を含めている。ライセンス表示は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にまとめている。
