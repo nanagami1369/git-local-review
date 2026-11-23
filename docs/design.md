@@ -364,7 +364,7 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 
 ### Skill
 
-リポジトリに `claude/skills/local-review/SKILL.md` を置き、`~/.claude/skills/` にコピーして使う。主な内容は次のとおり。
+リポジトリの `claude/skills/local-review/SKILL.md` に置き、`scripts/install.ps1` が `~/.claude/skills/` にコピーする（第10節「配布」）。主な内容は次のとおり。
 
 - 「レビューしよう」などで起動する
 - 第3節の手順 2 の順に実行する
@@ -405,6 +405,8 @@ src/LocalReview.Infrastructure.IO/      ステートファイルの読み書き�
 tests/LocalReview.Models.Tests/
 tests/LocalReview.Applications.Tests/
 tests/LocalReview.Infrastructure.Git.Tests/   差分パーサーのテスト
+claude/skills/local-review/             Claude Code のスキル
+scripts/install.ps1                     ソースからのインストールと更新
 ```
 
 ### scaffold 規約から外す点
@@ -415,6 +417,20 @@ tests/LocalReview.Infrastructure.Git.Tests/   差分パーサーのテスト
 | Cli は `Microsoft.NET.Sdk` | `Microsoft.NET.Sdk.Web` | HTTP サーバーを同じ実行ファイルに持つため |
 
 `LocalReview.Cli` は `<AssemblyName>lr</AssemblyName>`、`<PublishAot>true</PublishAot>` とし、`WebApplication.CreateSlimBuilder` と System.Text.Json のソース生成を使う。
+
+### 配布
+
+チームと知人に、リポジトリそのものを配る。受け取る人は git と .NET 10 SDK を持っている前提にする。
+
+1. リポジトリを `git clone` する
+2. `scripts/install.ps1` を実行する。checkout しているソースを `dotnet publish` でインストール先（既定は `%LOCALAPPDATA%\Programs\LocalReview`、`-InstallDirectory` で変えられる）に発行し、ユーザーの PATH に追加する。同じソースのスキルを `~/.claude/skills/local-review` にコピーする
+3. 更新は `git pull` してから `install.ps1` を再実行する
+
+- 発行はフレームワーク依存にする（`-p:PublishAot=false`）。Native AOT は MSVC のリンカー（Visual Studio の「C++ によるデスクトップ開発」）を求めるため。受け取る人は .NET SDK を持っているので、ランタイムなしで動く利点は効かない
+- lr.exe とスキルは同じコミットから入るので、版がずれない
+- 起動中の lr.exe は上書きできないので、`install.ps1` は起動中なら `lr stop` を促して止まる
+- lr はローカル（127.0.0.1）でしか待ち受けないので、配布の経路に検証の仕組みは足さない。ConsoleAppFramework は `[5.8.1]` で版を固定し、上げるときに判断する
+- Native AOT の発行は、C++ のビルドツールがあれば手で実行できる（`dotnet publish src/LocalReview.Cli -c Release -r win-x64`）。PATH の通った `vswhere.exe` も要る
 
 ## 11. 実装の順番
 
