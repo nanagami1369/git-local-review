@@ -28,7 +28,7 @@ const state = {
   /** PR 一覧（/api/ui/pulls のレスポンスの pulls）。 */
   pulls: [],
   /** PR 一覧で表示している状態のタブ。 */
-  listState: "Active",
+  listState: location.hash === "#archived" ? "Archived" : "Active",
   range: null,
   files: [],
   statuses: {},
@@ -1932,6 +1932,8 @@ function initPullList() {
   for (const tab of document.querySelectorAll(".list-tab")) {
     tab.addEventListener("click", () => {
       state.listState = tab.dataset.state;
+      // 詳細から戻ったときに同じタブを開けるよう、アーカイブ済みのタブは URL に残す。
+      history.replaceState(null, "", state.listState === "Archived" ? "/#archived" : "/");
       renderPullList();
     });
   }
@@ -1977,6 +1979,8 @@ function renderPullHeader() {
   document.getElementById("pull-repository").textContent = pull.repository;
   document.getElementById("branch-pair").replaceWith(Object.assign(createBranchPair(pull), { id: "branch-pair" }));
   document.title = `${pull.title} - LocalReview`;
+  // アーカイブ済みの PR からは、アーカイブ済みのタブに戻る。
+  document.getElementById("back-link").href = pull.state === "Archived" ? "/#archived" : "/";
   const archived = pull.state === "Archived";
   document.getElementById("archived-notice").hidden = !archived;
   const archiveButton = document.getElementById("pull-archive");

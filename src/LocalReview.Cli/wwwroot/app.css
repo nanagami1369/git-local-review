@@ -237,6 +237,19 @@ button:focus-visible, input:focus-visible {
   border-bottom: 1px solid var(--border);
 }
 
+.back-link {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.back-link:hover { border-color: var(--accent); color: var(--accent); }
+
 .pull-heading {
   display: flex;
   align-items: baseline;
