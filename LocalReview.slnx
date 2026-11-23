@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LocalReview.Applications/LocalReview.Applications.csproj" />
+    <Project Path="src/LocalReview.Cli/LocalReview.Cli.csproj" />
+    <Project Path="src/LocalReview.Infrastructure.Git/LocalReview.Infrastructure.Git.csproj" />
+    <Project Path="src/LocalReview.Infrastructure.IO/LocalReview.Infrastructure.IO.csproj" />
+    <Project Path="src/LocalReview.Models/LocalReview.Models.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LocalReview.Applications.Tests/LocalReview.Applications.Tests.csproj" />
+    <Project Path="tests/LocalReview.Infrastructure.Git.Tests/LocalReview.Infrastructure.Git.Tests.csproj" />
+    <Project Path="tests/LocalReview.Models.Tests/LocalReview.Models.Tests.csproj" />
+  </Folder>
+</Solution>

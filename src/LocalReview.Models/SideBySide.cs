@@ -1,0 +1,80 @@
+namespace LocalReview.Models;
+
+/// <summary>サイドバイサイドの差分表示の片側の1行。</summary>
+/// <param name="Number">行番号。</param>
+/// <param name="Text">行の内容。</param>
+/// <param name="Kind">行の種類。</param>
+public sealed record SideBySideCell(int Number, string Text, DiffLineKind Kind);
+
+/// <summary>サイドバイサイドの差分表示の1行。</summary>
+/// <param name="Left">old 側の行。old 側に対応する行がなければ <see langword="null"/>。</param>
+/// <param name="Right">new 側の行。new 側に対応する行がなければ <see langword="null"/>。</param>
+/// <param name="IsGap">ハンクとハンクの間で省略された行の位置を表すなら <see langword="true"/>。このとき左右とも <see langword="null"/>。</param>
+public sealed record SideBySideRow(SideBySideCell? Left, SideBySideCell? Right, bool IsGap) {
+    /// <summary>省略位置を表す行。</summary>
+    public static SideBySideRow Gap { get; } = new(null, null, true);
+}
+
+/// <summary>差分をサイドバイサイドの行へ変換する。</summary>
+public static class SideBySideBuilder {
+    /// <summary>
+    /// ハンクをサイドバイサイドの行の一覧に変換する。
+    /// 連続する削除行と追加行は上から順に対にして同じ行に置き、数が合わない分は反対側を空欄にする。
+    /// </summary>
+    /// <param name="diff">変換する差分。</param>
+    /// <returns>サイドバイサイドの行の一覧。ハンクの前後や間で省略された箇所には <see cref="SideBySideRow.Gap"/> を置く。</returns>
+    public static IReadOnlyList<SideBySideRow> Build(FileDiff diff) {
+        var rows = new List<SideBySideRow>();
+        var deleted = new List<DiffLine>();
+        var added = new List<DiffLine>();
+
+        for (var hunkIndex = 0; hunkIndex < diff.Hunks.Count; hunkIndex++) {
+            var hunk = diff.Hunks[hunkIndex];
+            var startsAtTop = hunk.OldStart <= 1 && hunk.NewStart <= 1;
+            if (hunkIndex > 0 || !startsAtTop) {
+                rows.Add(SideBySideRow.Gap);
+            }
+            foreach (var line in hunk.Lines) {
+                switch (line.Kind) {
+                    case DiffLineKind.Deleted:
+                        if (added.Count > 0) {
+                            FlushChanges(rows, deleted, added);
+                        }
+                        deleted.Add(line);
+                        break;
+                    case DiffLineKind.Added:
+                        added.Add(line);
+                        break;
+                    default:
+                        FlushChanges(rows, deleted, added);
+                        rows.Add(new SideBySideRow(
+                            new SideBySideCell(line.OldNumber!.Value, line.Text, DiffLineKind.Context),
+                            new SideBySideCell(line.NewNumber!.Value, line.Text, DiffLineKind.Context),
+                            false));
+                        break;
+                }
+            }
+            FlushChanges(rows, deleted, added);
+        }
+        return rows;
+    }
+
+    /// <summary>バッファした削除行と追加行を対にして行一覧へ書き出し、バッファをクリアする。</summary>
+    /// <param name="rows">書き出し先の行一覧。</param>
+    /// <param name="deleted">バッファした削除行。</param>
+    /// <param name="added">バッファした追加行。</param>
+    private static void FlushChanges(List<SideBySideRow> rows, List<DiffLine> deleted, List<DiffLine> added) {
+        var count = Math.Max(deleted.Count, added.Count);
+        for (var i = 0; i < count; i++) {
+            var left = i < deleted.Count
+                ? new SideBySideCell(deleted[i].OldNumber!.Value, deleted[i].Text, DiffLineKind.Deleted)
+                : null;
+            var right = i < added.Count
+                ? new SideBySideCell(added[i].NewNumber!.Value, added[i].Text, DiffLineKind.Added)
+                : null;
+            rows.Add(new SideBySideRow(left, right, false));
+        }
+        deleted.Clear();
+        added.Clear();
+    }
+}

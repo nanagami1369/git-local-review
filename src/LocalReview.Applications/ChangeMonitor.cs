@@ -1,0 +1,98 @@
+using LocalReview.Models;
+
+namespace LocalReview.Applications;
+
+/// <summary>
+/// 作業ツリーの変化を UI に通知する。続けて起きた変化は1回の通知にまとめる。
+/// .gitignore で除外されたファイル（ビルドの出力など）や、差分に影響しない git の内部ファイルの変化は通知しない。
+/// </summary>
+/// <param name="repository">git リポジトリ。</param>
+/// <param name="notifier">UI への通知。</param>
+/// <param name="timeProvider">TimeProvider。</param>
+public sealed class ChangeMonitor(IGitRepository repository, IReviewNotifier notifier, TimeProvider timeProvider) {
+    /// <summary>最初の変化から判定するまでに待つ時間。保存やビルドで続けて起きる変化をまとめるため。</summary>
+    public static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>git リポジトリ。</summary>
+    private readonly IGitRepository _repository = repository;
+
+    /// <summary>UI への通知。</summary>
+    private readonly IReviewNotifier _notifier = notifier;
+
+    /// <summary>TimeProvider。</summary>
+    private readonly TimeProvider _timeProvider = timeProvider;
+
+    /// <summary><see cref="_pending"/>、<see cref="_overflowed"/>、<see cref="_signal"/> のロック。</summary>
+    private readonly Lock _gate = new();
+
+    /// <summary>まだ判定していない、変化したパス。</summary>
+    private HashSet<string> _pending = new(StringComparer.Ordinal);
+
+    /// <summary>変化を取りこぼしたなら <see langword="true"/>。</summary>
+    private bool _overflowed;
+
+    /// <summary>変化が来たときに完了するタスクの元。判定のたびに再生成する。</summary>
+    private TaskCompletionSource _signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>変化を受け取る。<see cref="IWorkTreeWatcher.Start"/> に渡す。</summary>
+    /// <param name="path">変化したパス。変化を取りこぼしたときは <see langword="null"/>。</param>
+    public void Report(string? path) {
+        if (path is not null && WorkTreeChanges.Classify(path) == ChangedPathKind.Irrelevant) {
+            return;
+        }
+        TaskCompletionSource signal;
+        lock (_gate) {
+            if (path is null) {
+                _overflowed = true;
+            } else {
+                _pending.Add(path.Replace('\\', '/'));
+            }
+            signal = _signal;
+        }
+        signal.TrySetResult();
+    }
+
+    /// <summary>変化を待ち、差分に影響する変化なら UI に通知する。キャンセルされるまで続ける。</summary>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>キャンセルされるまで完了しないタスク。</returns>
+    public async Task RunAsync(CancellationToken cancellationToken) {
+        while (true) {
+            Task signal;
+            lock (_gate) {
+                signal = _signal.Task;
+            }
+            await signal.WaitAsync(cancellationToken);
+            await Task.Delay(SettleDelay, _timeProvider, cancellationToken);
+
+            HashSet<string> paths;
+            bool overflowed;
+            lock (_gate) {
+                paths = _pending;
+                overflowed = _overflowed;
+                _pending = new HashSet<string>(StringComparer.Ordinal);
+                _overflowed = false;
+                _signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            if (overflowed || await AffectsDiffAsync(paths, cancellationToken)) {
+                _notifier.WorkTreeChanged();
+            }
+        }
+    }
+
+    /// <summary>変化したパスに、差分に影響するものがあるかを判定する。</summary>
+    /// <param name="paths">変化したパス。差分に影響しない git の内部ファイルは除いてある。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>影響するものがあれば <see langword="true"/>。判定できなかったときも <see langword="true"/>。</returns>
+    private async Task<bool> AffectsDiffAsync(HashSet<string> paths, CancellationToken cancellationToken) {
+        if (paths.Any(path => WorkTreeChanges.Classify(path) == ChangedPathKind.GitReference)) {
+            return true;
+        }
+        try {
+            var ignored = await _repository.FindIgnoredAsync(paths, cancellationToken);
+            return paths.Any(path => !ignored.Contains(path));
+        } catch (ReviewException) {
+            // 通知しすぎても UI が読み込み直すだけなので、判定できなければ通知する側に倒す。
+            return true;
+        }
+    }
+}

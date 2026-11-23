@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LocalReview</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="range-bar">
+    <div class="range-field">
+      <span class="range-field-caption">Base</span>
+      <div class="picker">
+        <button type="button" class="picker-trigger" id="base-trigger" aria-haspopup="listbox">読み込み中…</button>
+        <div class="picker-popover" id="base-popover" hidden>
+          <input type="text" class="picker-search" id="base-search" placeholder="ブランチを絞り込む" autocomplete="off" spellcheck="false" aria-label="ブランチを絞り込む">
+          <p class="picker-hint">近い順（分岐してから積んだコミットが少ない順）</p>
+          <ul class="picker-options" id="base-options" role="listbox"></ul>
+        </div>
+      </div>
+      <span class="range-arrow" aria-hidden="true">→</span>
+      <span class="range-field-caption">Compare</span>
+      <span class="compare-branch" id="compare-branch" title="現在のブランチ（git switch で切り替わります）">読み込み中…</span>
+    </div>
+    <div class="range-field">
+      <span class="range-field-caption">変更前</span>
+      <div class="picker">
+        <button type="button" class="picker-trigger" id="from-trigger" aria-haspopup="listbox">読み込み中…</button>
+        <div class="picker-popover" id="from-popover" hidden>
+          <ul class="picker-options" id="from-options" role="listbox" aria-label="変更前"></ul>
+        </div>
+      </div>
+      <span class="range-arrow" aria-hidden="true">→</span>
+      <span class="range-field-caption">変更後</span>
+      <div class="picker">
+        <button type="button" class="picker-trigger" id="to-trigger" aria-haspopup="listbox">読み込み中…</button>
+        <div class="picker-popover" id="to-popover" hidden>
+          <ul class="picker-options" id="to-options" role="listbox" aria-label="変更後"></ul>
+        </div>
+      </div>
+    </div>
+    <button type="button" class="range-reset" id="range-reset" title="Base を既定ブランチ、変更前を分岐点、変更後を作業中の変更に戻す">リセット</button>
+    <button type="button" class="reload" id="reload" title="差分を読み込み直す">再読み込み</button>
+    <span class="agent-state" id="agent-state" role="status">○ Claude 未接続</span>
+    <span class="worktree-name" id="worktree-name"></span>
+    <button type="button" class="server-stop" id="server-stop" title="このレビューのサーバーを終了する">終了</button>
+  </header>
+
+  <div class="workspace">
+    <nav class="file-list" aria-label="変更されたファイル">
+      <div class="file-list-summary" id="file-summary"></div>
+      <ul class="file-list-items" id="file-items"></ul>
+      <div class="pane-resizer" id="file-list-resizer" role="separator" aria-orientation="vertical" aria-label="ファイル一覧の幅" title="ドラッグで幅を変更（ダブルクリックで元に戻す）"></div>
+    </nav>
+    <main class="diff-view" id="diff-view">
+      <p class="diff-placeholder">左の一覧からファイルを選んでください。</p>
+    </main>
+  </div>
+
+  <div class="status-menu" id="status-menu" role="menu" aria-label="ステータス" hidden></div>
+
+  <div class="connection-notice" id="connection-notice" role="status" hidden></div>
+  <div class="error-toast" id="error-toast" role="alert" hidden></div>
+</body>
+</html>
