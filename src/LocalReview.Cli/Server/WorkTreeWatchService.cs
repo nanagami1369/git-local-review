@@ -5,16 +5,16 @@ namespace LocalReview.Cli.Server;
 
 /// <summary>
 /// 作業ツリーを監視し、差分が変わったら UI に通知する。
-/// 監視が失敗しても、UI の「再読み込み」とタブに戻ったときの読み込み直しで最新にできるので、サーバーは止めずにログに残す。
+/// 監視が失敗しても、UI の「再読み込み」とタブに戻ったときの再取得で最新にできるので、サーバーは止めずにログに残す。
 /// </summary>
 /// <param name="watcher">作業ツリーの監視。</param>
-/// <param name="monitor">変化の判定と通知。</param>
+/// <param name="monitor">変更の判定と通知。</param>
 /// <param name="instanceDirectory">ログを書くインスタンスのフォルダー。</param>
 public sealed class WorkTreeWatchService(IWorkTreeWatcher watcher, ChangeMonitor monitor, InstanceDirectory instanceDirectory) : BackgroundService {
     /// <summary>作業ツリーの監視。</summary>
     private readonly IWorkTreeWatcher _watcher = watcher;
 
-    /// <summary>変化の判定と通知。</summary>
+    /// <summary>変更の判定と通知。</summary>
     private readonly ChangeMonitor _monitor = monitor;
 
     /// <summary>ログを書くインスタンスのフォルダー。</summary>

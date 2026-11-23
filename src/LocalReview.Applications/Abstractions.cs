@@ -82,12 +82,12 @@ public interface IGitRepository {
     Task<IReadOnlySet<string>> FindIgnoredAsync(IReadOnlyCollection<string> paths, CancellationToken cancellationToken);
 }
 
-/// <summary>作業ツリーのファイルの変化を監視する。</summary>
+/// <summary>作業ツリーのファイルの変更を監視する。</summary>
 public interface IWorkTreeWatcher {
     /// <summary>監視を開始する。</summary>
     /// <param name="onChanged">
-    /// 変化を受け取る処理。引数は作業ツリーのルートからの相対パスで、区切り文字は <c>/</c>。
-    /// 変化を取りこぼしてどこが変わったか分からないときは <see langword="null"/>。
+    /// 変更を受け取る処理。引数は作業ツリーのルートからの相対パスで、区切り文字は <c>/</c>。
+    /// 変更イベントを取りこぼしてどこが変わったか分からないときは <see langword="null"/>。
     /// </param>
     /// <returns>破棄すると監視を終える。</returns>
     IDisposable Start(Action<string?> onChanged);
@@ -194,7 +194,7 @@ public interface IThreadStore {
     Task<TResult> UpdateAsync<TResult>(Func<ThreadBook, (ThreadBook Book, TResult Result)> update, CancellationToken cancellationToken);
 }
 
-/// <summary>UI に変化を通知する。</summary>
+/// <summary>UI に変更を通知する。</summary>
 public interface IReviewNotifier {
     /// <summary>スレッドが変わったことを通知する。</summary>
     /// <param name="path">変わったスレッドのファイルのパス。</param>

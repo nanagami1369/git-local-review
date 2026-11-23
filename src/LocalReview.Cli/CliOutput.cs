@@ -6,7 +6,7 @@ using LocalReview.Cli.Server;
 
 namespace LocalReview.Cli;
 
-/// <summary>コマンドが出力する JSON を作る。Claude が読みやすいよう字下げし、日本語をエスケープしない。</summary>
+/// <summary>コマンドが出力する JSON を作る。Claude が読みやすいようインデントし、日本語をエスケープしない。</summary>
 public static class CliOutput {
     /// <summary>出力に使うシリアライズの設定。</summary>
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) {

@@ -34,7 +34,7 @@ public sealed class DiffService(IGitRepository repository, RangeService rangeSer
     /// <summary>ファイル全体を表示する上限の行数。これを超えるファイルは変更箇所の周辺だけを表示する。</summary>
     public const int FullFileLineLimit = 20000;
 
-    /// <summary>ファイル全体を取得するときに指定する前後の行数。ファイル全体が1つのハンクに入る大きさにする。</summary>
+    /// <summary>ファイル全体を取得するときに指定する前後の行数。ファイル全体が1つのハンクに収まるサイズにする。</summary>
     private const int FullContextLines = 1_000_000;
 
     /// <summary>大きいファイルで変更箇所の前後に含める行数。</summary>

@@ -14,7 +14,7 @@ public static class InstanceKey {
         return Convert.ToHexStringLower(hash)[..16];
     }
 
-    /// <summary>パスの正規化する。区切り文字を <c>\</c> にそろえ、末尾の区切り文字を除き、大文字にする。</summary>
+    /// <summary>パスを正規化する。区切り文字を <c>\</c> にそろえ、末尾の区切り文字を除き、大文字にする。</summary>
     /// <param name="path">正規化するパス。</param>
     /// <returns>正規化したパス。</returns>
     public static string Normalize(string path) {

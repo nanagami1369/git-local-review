@@ -2,10 +2,10 @@ using LocalReview.Applications;
 
 namespace LocalReview.Infrastructure.IO;
 
-/// <summary><see cref="FileSystemWatcher"/> で作業ツリーのファイルの変化を監視する。</summary>
+/// <summary><see cref="FileSystemWatcher"/> で作業ツリーのファイルの変更を監視する。</summary>
 /// <param name="workTree">対象の作業ツリー。</param>
 public sealed class WorkTreeWatcher(WorkTree workTree) : IWorkTreeWatcher {
-    /// <summary>変化を溜めておくバッファの大きさ。Windows で指定できる最大値。超えた分は取りこぼし、Error イベントになる。</summary>
+    /// <summary>変更イベントを保持するバッファのサイズ。Windows で指定できる最大値。超えた分は取りこぼし、Error イベントになる。</summary>
     private const int BufferSize = 64 * 1024;
 
     /// <summary>対象の作業ツリー。</summary>

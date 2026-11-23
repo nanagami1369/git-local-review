@@ -15,7 +15,7 @@ public sealed class ThreadBookTests {
     }
 
     [Fact]
-    public void 届けた後は同じ出来事を届けない() {
+    public void 届けた後は同じイベントを届けない() {
         var (book, thread) = CreateThread(ThreadBook.Empty);
 
         var delivered = book.MarkDelivered([thread.Id]);

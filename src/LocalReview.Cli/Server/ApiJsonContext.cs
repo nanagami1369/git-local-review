@@ -73,7 +73,7 @@ public sealed record AgentStateEvent(bool Waiting);
 [JsonSerializable(typeof(IReadOnlyList<BranchCandidate>))]
 public sealed partial class ApiJsonContext : JsonSerializerContext;
 
-/// <summary>lr コマンドが出力する JSON のシリアライズ情報。Claude が読みやすいよう字下げし、日本語をエスケープしない。</summary>
+/// <summary>lr コマンドが出力する JSON のシリアライズ情報。Claude が読みやすいようインデントし、日本語をエスケープしない。</summary>
 [JsonSourceGenerationOptions(
     JsonSerializerDefaults.Web,
     WriteIndented = true)]

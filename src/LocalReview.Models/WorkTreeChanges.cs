@@ -1,6 +1,6 @@
 namespace LocalReview.Models;
 
-/// <summary>作業ツリーで変化したパスの種類。</summary>
+/// <summary>作業ツリーで変更されたパスの種類。</summary>
 public enum ChangedPathKind {
     /// <summary>差分に影響しない。<c>.git</c> 配下のオブジェクト、インデックス、ロックファイルなど。</summary>
     Irrelevant,
@@ -12,12 +12,12 @@ public enum ChangedPathKind {
     WorkTreeFile,
 }
 
-/// <summary>作業ツリーの変化が差分に影響するかを判定する。</summary>
+/// <summary>作業ツリーの変更が差分に影響するかを判定する。</summary>
 public static class WorkTreeChanges {
     /// <summary>git のメタデータを置くフォルダーの接頭辞。</summary>
     private const string GitDirectoryPrefix = ".git/";
 
-    /// <summary>変化したパスの種類を判定する。</summary>
+    /// <summary>変更されたパスの種類を判定する。</summary>
     /// <param name="relativePath">作業ツリーのルートからの相対パス。区切り文字は <c>/</c> と <c>\</c> のどちらでもよい。</param>
     /// <returns>パスの種類。</returns>
     public static ChangedPathKind Classify(string relativePath) {

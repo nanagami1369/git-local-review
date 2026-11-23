@@ -24,9 +24,9 @@ const state = {
   lastFileJson: null,
   /** 最後に読み込んだ変更一覧（/api/ui/changes のレスポンス）の JSON。内容が変わったときだけ一覧を作り直すために使う。 */
   lastChangesJson: null,
-  /** 作業ツリーの変化を受けて読み込み直している最中か。 */
+  /** 作業ツリーの変更を受けて再取得している最中か。 */
   refreshing: false,
-  /** 読み込み直している最中に、次の変化が来たか。 */
+  /** 再取得している最中に、次の変更イベントが届いたか。 */
   refreshQueued: false,
   /** 表示中のファイルの差分とスレッド（/api/ui/file のレスポンス）。 */
   view: null,
@@ -1692,7 +1692,7 @@ function restoreThreadScrolls(scrolls) {
 async function loadChanges() {
   try {
     const changes = await api("/api/ui/changes");
-    // 自動の読み込み直しで内容が同じなら、一覧と範囲セレクターを作り直さない。開いているメニューやスクロール位置を保つため。
+    // 自動の再取得で内容が同じなら、一覧と範囲セレクターを作り直さない。開いているメニューやスクロール位置を保つため。
     const json = JSON.stringify(changes);
     const unchanged = json === state.lastChangesJson;
     state.lastChangesJson = json;
@@ -1713,7 +1713,7 @@ async function loadChanges() {
   }
 }
 
-/** 作業ツリーの変化を受けて読み込み直す。読み込み中に次の変化が来たら、終わってからもう1回だけ読み込む。 */
+/** 作業ツリーの変更を受けて再取得する。再取得中に次の変更イベントが届いたら、終わってからもう1回だけ再取得する。 */
 async function refreshChanges() {
   if (state.refreshing) {
     state.refreshQueued = true;

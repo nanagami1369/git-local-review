@@ -30,7 +30,7 @@ public sealed class AgentInbox(IThreadStore store, IReviewNotifier notifier, Tim
     /// <summary><see cref="_arrival"/> のロック。</summary>
     private readonly Lock _gate = new();
 
-    /// <summary>ユーザーのメッセージが来たときに完了するタスクの元。メッセージが来るたびに再生成する。</summary>
+    /// <summary>ユーザーのメッセージが来たときに完了させる TaskCompletionSource。メッセージが来るたびに再生成する。</summary>
     private TaskCompletionSource _arrival = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>待機中の lr wait があれば 1。</summary>
