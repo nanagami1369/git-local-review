@@ -28,6 +28,7 @@ public sealed record ThreadMessage(string Id, MessageAuthor Author, string Body,
 
 /// <summary>差分の行範囲に付けたスレッド。</summary>
 /// <param name="Id">スレッドの ID（例: <c>t-12</c>）。</param>
+/// <param name="PullId">スレッドを付けた PR の ID。</param>
 /// <param name="Path">ファイルのパス（変更後の側）。</param>
 /// <param name="Side">コメントした列。</param>
 /// <param name="StartLine">範囲の最初の行番号。</param>
@@ -39,6 +40,7 @@ public sealed record ThreadMessage(string Id, MessageAuthor Author, string Body,
 /// <param name="Messages">メッセージ。古い順。</param>
 public sealed record ReviewThread(
     string Id,
+    string PullId,
     string Path,
     ThreadSide Side,
     int StartLine,
@@ -78,7 +80,7 @@ public enum AgentEventKind {
 /// <param name="Thread">対象のスレッド。メッセージはすべて含む。</param>
 public sealed record AgentEvent(AgentEventKind Kind, ReviewThread Thread);
 
-/// <summary>すべてのスレッドと、次に振る番号。スレッドの操作はここに集める。</summary>
+/// <summary>すべての PR のスレッドと、最後に振った番号。スレッドの操作はここに集める。</summary>
 /// <param name="LastThreadNumber">最後に振ったスレッドの番号。</param>
 /// <param name="LastMessageNumber">最後に振ったメッセージの番号。</param>
 /// <param name="Threads">スレッド。作成順。</param>
@@ -94,6 +96,7 @@ public sealed record ThreadBook(int LastThreadNumber, int LastMessageNumber, IRe
     }
 
     /// <summary>ユーザーの最初のメッセージでスレッドを作る。</summary>
+    /// <param name="pullId">スレッドを付ける PR の ID。</param>
     /// <param name="path">ファイルのパス。</param>
     /// <param name="side">コメントした列。</param>
     /// <param name="startLine">範囲の最初の行番号。</param>
@@ -103,11 +106,11 @@ public sealed record ThreadBook(int LastThreadNumber, int LastMessageNumber, IRe
     /// <param name="now">現在日時。</param>
     /// <returns>更新後の一覧と、作成したスレッド。</returns>
     public (ThreadBook Book, ReviewThread Thread) Create(
-        string path, ThreadSide side, int startLine, int endLine, IReadOnlyList<string> codeSnapshot, string body, DateTimeOffset now) {
+        string pullId, string path, ThreadSide side, int startLine, int endLine, IReadOnlyList<string> codeSnapshot, string body, DateTimeOffset now) {
         var threadNumber = LastThreadNumber + 1;
         var messageNumber = LastMessageNumber + 1;
         var message = new ThreadMessage($"m-{messageNumber}", MessageAuthor.Human, body, now, false);
-        var thread = new ReviewThread($"t-{threadNumber}", path, side, startLine, endLine, codeSnapshot, false, false, now, [message]);
+        var thread = new ReviewThread($"t-{threadNumber}", pullId, path, side, startLine, endLine, codeSnapshot, false, false, now, [message]);
         return (new ThreadBook(threadNumber, messageNumber, [.. Threads, thread]), thread);
     }
 

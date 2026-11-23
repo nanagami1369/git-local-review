@@ -50,41 +50,13 @@ public sealed class AgentInboxTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     private static ThreadBook CreateThread(ThreadBook book) {
-        return book.Create("a.cs", ThreadSide.New, 1, 1, ["a"], "質問", DateTimeOffset.UnixEpoch).Book;
+        return book.Create("p-1", "a.cs", ThreadSide.New, 1, 1, ["a"], "質問", DateTimeOffset.UnixEpoch).Book;
     }
 
-    private static (AgentInbox Inbox, FakeThreadStore Store, FakeNotifier Notifier) Create() {
-        var store = new FakeThreadStore();
-        var notifier = new FakeNotifier();
+    private static (AgentInbox Inbox, MemoryBookStore<ThreadBook> Store, RecordingNotifier Notifier) Create() {
+        var store = new MemoryBookStore<ThreadBook>(ThreadBook.Empty);
+        var notifier = new RecordingNotifier();
         return (new AgentInbox(store, notifier, new InstantTimeProvider()), store, notifier);
-    }
-
-    private sealed class FakeThreadStore : IThreadStore {
-        public ThreadBook Book { get; set; } = ThreadBook.Empty;
-
-        public Task<ThreadBook> LoadAsync(CancellationToken cancellationToken) {
-            return Task.FromResult(Book);
-        }
-
-        public Task<TResult> UpdateAsync<TResult>(Func<ThreadBook, (ThreadBook Book, TResult Result)> update, CancellationToken cancellationToken) {
-            var (book, result) = update(Book);
-            Book = book;
-            return Task.FromResult(result);
-        }
-    }
-
-    private sealed class FakeNotifier : IReviewNotifier {
-        public List<bool> WaitingChanges { get; } = [];
-
-        public void ThreadsChanged(string path) {
-        }
-
-        public void AgentWaitingChanged(bool isWaiting) {
-            WaitingChanges.Add(isWaiting);
-        }
-
-        public void WorkTreeChanged() {
-        }
     }
 
     /// <summary>待ち時間をすぐに終わらせる時間の取得元。発言をまとめて返すための待ちを飛ばす。</summary>

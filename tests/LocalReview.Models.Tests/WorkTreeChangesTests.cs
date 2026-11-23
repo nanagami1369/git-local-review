@@ -16,7 +16,7 @@ public sealed class WorkTreeChangesTests {
     [InlineData(".git/refs/remotes/origin/main")]
     [InlineData(".git/packed-refs")]
     [InlineData(".git\\refs\\heads\\main")]
-    public void ブランチとHEADの参照は参照として扱う(string path) {
+    public void ブランチと各作業ツリーのHEADの参照は参照として扱う(string path) {
         Assert.Equal(ChangedPathKind.GitReference, WorkTreeChanges.Classify(path));
     }
 
@@ -28,6 +28,8 @@ public sealed class WorkTreeChangesTests {
     [InlineData(".git/HEAD.lock")]
     [InlineData(".git/logs/HEAD")]
     [InlineData(".git/FETCH_HEAD")]
+    [InlineData(".git/worktrees/feature/index")]
+    [InlineData(".git/worktrees/feature/HEAD.lock")]
     [InlineData("")]
     public void 差分に影響しないgitの内部ファイルは無視する(string path) {
         Assert.Equal(ChangedPathKind.Irrelevant, WorkTreeChanges.Classify(path));

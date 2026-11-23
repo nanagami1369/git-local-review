@@ -1,7 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using LocalReview.Applications;
 using LocalReview.Cli.Server;
 
 namespace LocalReview.Cli;
@@ -12,20 +12,15 @@ public static class CliOutput {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) {
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         TypeInfoResolver = CliJsonContext.Default,
     };
 
-    /// <summary>スレッドの一覧を JSON にする。</summary>
-    /// <param name="value">スレッドの一覧。</param>
+    /// <summary>値を JSON にする。型は <see cref="CliJsonContext"/> に登録したものに限る。</summary>
+    /// <typeparam name="T">値の型。</typeparam>
+    /// <param name="value">JSON にする値。</param>
     /// <returns>JSON。</returns>
-    public static string Serialize(AgentThreadsResponse value) {
-        return JsonSerializer.Serialize(value, (JsonTypeInfo<AgentThreadsResponse>)Options.GetTypeInfo(typeof(AgentThreadsResponse)));
-    }
-
-    /// <summary>配信するイベントを JSON にする。</summary>
-    /// <param name="value">配信するイベント。</param>
-    /// <returns>JSON。</returns>
-    public static string Serialize(AgentEventsResponse value) {
-        return JsonSerializer.Serialize(value, (JsonTypeInfo<AgentEventsResponse>)Options.GetTypeInfo(typeof(AgentEventsResponse)));
+    public static string Serialize<T>(T value) {
+        return JsonSerializer.Serialize(value, (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T)));
     }
 }

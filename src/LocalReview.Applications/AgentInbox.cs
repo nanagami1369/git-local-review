@@ -14,12 +14,12 @@ public sealed record AgentWaitResult(bool IsBusy, IReadOnlyList<AgentEvent> Even
 /// <param name="store">スレッドのストア。</param>
 /// <param name="notifier">UI への通知。</param>
 /// <param name="timeProvider">TimeProvider。</param>
-public sealed class AgentInbox(IThreadStore store, IReviewNotifier notifier, TimeProvider timeProvider) {
+public sealed class AgentInbox(IBookStore<ThreadBook> store, IReviewNotifier notifier, TimeProvider timeProvider) {
     /// <summary>ユーザーのメッセージが来てから返すまでに待つ時間。続けて書かれたメッセージをまとめて配信するため。</summary>
     public static readonly TimeSpan BatchDelay = TimeSpan.FromSeconds(1.5);
 
     /// <summary>スレッドのストア。</summary>
-    private readonly IThreadStore _store = store;
+    private readonly IBookStore<ThreadBook> _store = store;
 
     /// <summary>UI への通知。</summary>
     private readonly IReviewNotifier _notifier = notifier;
@@ -72,8 +72,8 @@ public sealed class AgentInbox(IThreadStore store, IReviewNotifier notifier, Tim
                         return (current.MarkDelivered(collected.Select(item => item.Thread.Id)), collected);
                     }, cancellationToken);
                     // UI のバッジを「未配信」から「対応中」に切り替えるため、配信したスレッドを通知する。
-                    foreach (var path in events.Select(item => item.Thread.Path).Distinct(StringComparer.Ordinal)) {
-                        _notifier.ThreadsChanged(path);
+                    foreach (var thread in events.Select(item => item.Thread)) {
+                        _notifier.ThreadsChanged(thread.PullId, thread.Path);
                     }
                     return new AgentWaitResult(false, events);
                 }

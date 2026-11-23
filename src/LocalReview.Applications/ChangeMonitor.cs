@@ -6,18 +6,18 @@ namespace LocalReview.Applications;
 /// 作業ツリーの変更を UI に通知する。続けて起きた変更は1回の通知にまとめる。
 /// .gitignore で除外されたファイル（ビルドの出力など）や、差分に影響しない git の内部ファイルの変更は通知しない。
 /// </summary>
-/// <param name="repository">git リポジトリ。</param>
-/// <param name="notifier">UI への通知。</param>
+/// <param name="repository">除外の判定に使う git の操作。作業ツリーのルートで実行するもの。</param>
+/// <param name="onChanged">差分に影響する変更があったときに呼ぶ処理。</param>
 /// <param name="timeProvider">TimeProvider。</param>
-public sealed class ChangeMonitor(IGitRepository repository, IReviewNotifier notifier, TimeProvider timeProvider) {
+public sealed class ChangeMonitor(IGitRepository repository, Action onChanged, TimeProvider timeProvider) {
     /// <summary>最初の変更から判定するまでに待つ時間。保存やビルドで続けて起きる変更をまとめるため。</summary>
     public static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>git リポジトリ。</summary>
+    /// <summary>除外の判定に使う git の操作。</summary>
     private readonly IGitRepository _repository = repository;
 
-    /// <summary>UI への通知。</summary>
-    private readonly IReviewNotifier _notifier = notifier;
+    /// <summary>差分に影響する変更があったときに呼ぶ処理。</summary>
+    private readonly Action _onChanged = onChanged;
 
     /// <summary>TimeProvider。</summary>
     private readonly TimeProvider _timeProvider = timeProvider;
@@ -34,7 +34,7 @@ public sealed class ChangeMonitor(IGitRepository repository, IReviewNotifier not
     /// <summary>変更イベントが届いたときに完了させる TaskCompletionSource。判定のたびに再生成する。</summary>
     private TaskCompletionSource _signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// <summary>変更を受け取る。<see cref="IWorkTreeWatcher.Start"/> に渡す。</summary>
+    /// <summary>変更を受け取る。<see cref="IDirectoryWatcher.Start"/> に渡す。</summary>
     /// <param name="path">変更されたパス。変更イベントを取りこぼしたときは <see langword="null"/>。</param>
     public void Report(string? path) {
         if (path is not null && WorkTreeChanges.Classify(path) == ChangedPathKind.Irrelevant) {
@@ -52,7 +52,7 @@ public sealed class ChangeMonitor(IGitRepository repository, IReviewNotifier not
         signal.TrySetResult();
     }
 
-    /// <summary>変更を待ち、差分に影響する変更なら UI に通知する。キャンセルされるまで続ける。</summary>
+    /// <summary>変更を待ち、差分に影響する変更なら通知する。キャンセルされるまで続ける。</summary>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>キャンセルされるまで完了しないタスク。</returns>
     public async Task RunAsync(CancellationToken cancellationToken) {
@@ -74,7 +74,7 @@ public sealed class ChangeMonitor(IGitRepository repository, IReviewNotifier not
                 _signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             }
             if (overflowed || await AffectsDiffAsync(paths, cancellationToken)) {
-                _notifier.WorkTreeChanged();
+                _onChanged();
             }
         }
     }

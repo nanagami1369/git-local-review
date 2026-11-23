@@ -35,7 +35,8 @@ public sealed class AccessGuard(RequestDelegate next, ServerIdentity identity, A
             return;
         }
 
-        if (HttpMethods.IsGet(request.Method) && request.Path == "/" && request.Query.TryGetValue("token", out var queryToken)) {
+        // lr open が開く URL（/?token=... や /pulls/p-7?token=...）。トークンを Cookie に移し、URL からトークンを消して開き直す。
+        if (HttpMethods.IsGet(request.Method) && !request.Path.StartsWithSegments("/api") && request.Query.TryGetValue("token", out var queryToken)) {
             if (!IsValidToken(queryToken.ToString())) {
                 await WritePlainAsync(context, StatusCodes.Status401Unauthorized, "トークンが無効です。lr open で開き直してください。");
                 return;
@@ -45,7 +46,9 @@ public sealed class AccessGuard(RequestDelegate next, ServerIdentity identity, A
                 SameSite = SameSiteMode.Strict,
                 Path = "/",
             });
-            context.Response.Redirect("/");
+            // 「//」で始まるパスは別のホストへの URL として解釈されるので、トップに戻す。
+            var path = request.Path.Value ?? "/";
+            context.Response.Redirect(path.StartsWith("//", StringComparison.Ordinal) || path.StartsWith("/\\", StringComparison.Ordinal) ? "/" : path);
             return;
         }
 
@@ -115,6 +118,10 @@ public sealed class ErrorResponder(RequestDelegate next) {
             await _next(context);
         } catch (ThreadNotFoundException exception) {
             await WriteErrorAsync(context, StatusCodes.Status404NotFound, exception.Message);
+        } catch (PullNotFoundException exception) {
+            await WriteErrorAsync(context, StatusCodes.Status404NotFound, exception.Message);
+        } catch (PullArchivedException exception) {
+            await WriteErrorAsync(context, StatusCodes.Status423Locked, exception.Message);
         } catch (ReviewException exception) {
             await WriteErrorAsync(context, StatusCodes.Status400BadRequest, exception.Message);
         } catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) {

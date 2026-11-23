@@ -97,11 +97,11 @@ public sealed class ChangeMonitorTests {
         private readonly CancellationTokenSource _cancellation;
         private readonly Task _running;
 
-        private Harness(FakeGitRepository repository, FakeNotifier notifier) {
+        private Harness(FakeGitRepository repository, NotificationRecorder notifier) {
             Repository = repository;
             Notifier = notifier;
             _time = new ManualTimeProvider();
-            Monitor = new ChangeMonitor(repository, notifier, _time);
+            Monitor = new ChangeMonitor(repository, notifier.OnChanged, _time);
             _cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
             _running = Monitor.RunAsync(_cancellation.Token);
         }
@@ -110,10 +110,10 @@ public sealed class ChangeMonitorTests {
 
         public FakeGitRepository Repository { get; }
 
-        public FakeNotifier Notifier { get; }
+        public NotificationRecorder Notifier { get; }
 
         public static Harness Start(IReadOnlyList<string> ignored, bool failQuery = false) {
-            return new Harness(new FakeGitRepository(ignored, failQuery), new FakeNotifier());
+            return new Harness(new FakeGitRepository(ignored, failQuery), new NotificationRecorder());
         }
 
         /// <summary>変化をまとめるための待ちを終わらせる。</summary>
@@ -158,19 +158,13 @@ public sealed class ChangeMonitorTests {
         }
     }
 
-    private sealed class FakeNotifier : IReviewNotifier {
+    private sealed class NotificationRecorder {
         private readonly Channel<bool> _notifications = Channel.CreateUnbounded<bool>();
         private int _count;
 
         public int Count => Volatile.Read(ref _count);
 
-        public void ThreadsChanged(string path) {
-        }
-
-        public void AgentWaitingChanged(bool isWaiting) {
-        }
-
-        public void WorkTreeChanged() {
+        public void OnChanged() {
             Interlocked.Increment(ref _count);
             _notifications.Writer.TryWrite(true);
         }
@@ -202,23 +196,11 @@ public sealed class ChangeMonitorTests {
             throw new NotSupportedException();
         }
 
-        public Task<string?> FindDefaultBranchAsync(CancellationToken cancellationToken) {
-            throw new NotSupportedException();
-        }
-
         public Task<string?> FindMergeBaseAsync(string left, string right, CancellationToken cancellationToken) {
             throw new NotSupportedException();
         }
 
-        public Task<HeadState?> GetHeadAsync(CancellationToken cancellationToken) {
-            throw new NotSupportedException();
-        }
-
-        public Task<IReadOnlyList<BranchCandidate>> ListBranchCandidatesAsync(string? currentBranch, string? defaultBranch, CancellationToken cancellationToken) {
-            throw new NotSupportedException();
-        }
-
-        public Task<IReadOnlyList<LineCommit>> ListLineAsync(string mergeBaseSha, int limit, CancellationToken cancellationToken) {
+        public Task<IReadOnlyList<LineCommit>> ListLineAsync(string mergeBaseSha, string headSha, int limit, CancellationToken cancellationToken) {
             throw new NotSupportedException();
         }
 

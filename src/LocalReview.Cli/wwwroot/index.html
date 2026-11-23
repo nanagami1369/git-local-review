@@ -8,54 +8,76 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="range-bar">
-    <div class="range-field">
-      <span class="range-field-caption">Base</span>
-      <div class="picker">
-        <button type="button" class="picker-trigger" id="base-trigger" aria-haspopup="listbox">読み込み中…</button>
-        <div class="picker-popover" id="base-popover" hidden>
-          <input type="text" class="picker-search" id="base-search" placeholder="ブランチを絞り込む" autocomplete="off" spellcheck="false" aria-label="ブランチを絞り込む">
-          <p class="picker-hint">近い順（分岐してから積んだコミットが少ない順）</p>
-          <ul class="picker-options" id="base-options" role="listbox"></ul>
-        </div>
-      </div>
-      <span class="range-arrow" aria-hidden="true">→</span>
-      <span class="range-field-caption">Compare</span>
-      <span class="compare-branch" id="compare-branch" title="現在のブランチ（git switch で切り替わります）">読み込み中…</span>
-    </div>
-    <div class="range-field">
-      <span class="range-field-caption">変更前</span>
-      <div class="picker">
-        <button type="button" class="picker-trigger" id="from-trigger" aria-haspopup="listbox">読み込み中…</button>
-        <div class="picker-popover" id="from-popover" hidden>
-          <ul class="picker-options" id="from-options" role="listbox" aria-label="変更前"></ul>
-        </div>
-      </div>
-      <span class="range-arrow" aria-hidden="true">→</span>
-      <span class="range-field-caption">変更後</span>
-      <div class="picker">
-        <button type="button" class="picker-trigger" id="to-trigger" aria-haspopup="listbox">読み込み中…</button>
-        <div class="picker-popover" id="to-popover" hidden>
-          <ul class="picker-options" id="to-options" role="listbox" aria-label="変更後"></ul>
-        </div>
-      </div>
-    </div>
-    <button type="button" class="range-reset" id="range-reset" title="Base を既定ブランチ、変更前を分岐点、変更後を作業中の変更に戻す">リセット</button>
-    <button type="button" class="reload" id="reload" title="差分を読み込み直す">再読み込み</button>
+  <header class="app-bar">
+    <a class="app-title" href="/">LocalReview</a>
+    <span class="app-bar-spacer"></span>
     <span class="agent-state" id="agent-state" role="status">○ Claude 未接続</span>
-    <span class="worktree-name" id="worktree-name"></span>
-    <button type="button" class="server-stop" id="server-stop" title="このレビューのサーバーを終了する">終了</button>
+    <button type="button" class="server-stop" id="server-stop" title="サーバーを終了する">終了</button>
   </header>
 
-  <div class="workspace">
-    <nav class="file-list" aria-label="変更されたファイル">
-      <div class="file-list-summary" id="file-summary"></div>
-      <ul class="file-list-items" id="file-items"></ul>
-      <div class="pane-resizer" id="file-list-resizer" role="separator" aria-orientation="vertical" aria-label="ファイル一覧の幅" title="ドラッグで幅を変更（ダブルクリックで元に戻す）"></div>
+  <div class="pull-list-page" id="pull-list-page" hidden>
+    <nav class="list-tabs" aria-label="PR の状態">
+      <button type="button" class="list-tab" data-state="Active" id="active-tab">アクティブ</button>
+      <button type="button" class="list-tab" data-state="Archived" id="archived-tab">アーカイブ済み</button>
     </nav>
-    <main class="diff-view" id="diff-view">
-      <p class="diff-placeholder">左の一覧からファイルを選んでください。</p>
-    </main>
+    <main class="pull-list" id="pull-list"></main>
+  </div>
+
+  <div class="pull-page" id="pull-page" hidden>
+    <header class="pull-header">
+      <div class="pull-heading">
+        <span class="pull-id" id="pull-id"></span>
+        <h1 class="pull-title" id="pull-title">読み込み中…</h1>
+      </div>
+      <div class="pull-meta">
+        <span class="pull-repository" id="pull-repository"></span>
+        <span class="branch-pair" id="branch-pair"></span>
+      </div>
+      <nav class="pull-tabs" role="tablist">
+        <button type="button" class="pull-tab" role="tab" data-tab="overview" id="overview-tab">概要</button>
+        <button type="button" class="pull-tab" role="tab" data-tab="files" id="files-tab">ファイル</button>
+      </nav>
+    </header>
+
+    <section class="overview" id="overview" role="tabpanel" aria-labelledby="overview-tab" hidden>
+      <article class="pull-body" id="pull-body"></article>
+    </section>
+
+    <section class="files" id="files" role="tabpanel" aria-labelledby="files-tab" hidden>
+      <div class="range-bar">
+        <div class="range-field">
+          <span class="range-field-caption">変更前</span>
+          <div class="picker">
+            <button type="button" class="picker-trigger" id="from-trigger" aria-haspopup="listbox">読み込み中…</button>
+            <div class="picker-popover" id="from-popover" hidden>
+              <ul class="picker-options" id="from-options" role="listbox" aria-label="変更前"></ul>
+            </div>
+          </div>
+          <span class="range-arrow" aria-hidden="true">→</span>
+          <span class="range-field-caption">変更後</span>
+          <div class="picker">
+            <button type="button" class="picker-trigger" id="to-trigger" aria-haspopup="listbox">読み込み中…</button>
+            <div class="picker-popover" id="to-popover" hidden>
+              <ul class="picker-options" id="to-options" role="listbox" aria-label="変更後"></ul>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="range-reset" id="range-reset" title="変更前を分岐点、変更後を最新に戻す">リセット</button>
+        <button type="button" class="reload" id="reload" title="差分を読み込み直す">再読み込み</button>
+        <span class="worktree-name" id="worktree-name"></span>
+      </div>
+
+      <div class="workspace">
+        <nav class="file-list" aria-label="変更されたファイル">
+          <div class="file-list-summary" id="file-summary"></div>
+          <ul class="file-list-items" id="file-items"></ul>
+          <div class="pane-resizer" id="file-list-resizer" role="separator" aria-orientation="vertical" aria-label="ファイル一覧の幅" title="ドラッグで幅を変更（ダブルクリックで元に戻す）"></div>
+        </nav>
+        <main class="diff-view" id="diff-view">
+          <p class="diff-placeholder">左の一覧からファイルを選んでください。</p>
+        </main>
+      </div>
+    </section>
   </div>
 
   <div class="status-menu" id="status-menu" role="menu" aria-label="ステータス" hidden></div>

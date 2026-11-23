@@ -33,8 +33,17 @@ public static class WorkTreeChanges {
         if (inner.EndsWith(".lock", StringComparison.Ordinal)) {
             return ChangedPathKind.Irrelevant;
         }
-        return inner is "HEAD" or "packed-refs" || inner.StartsWith("refs/", StringComparison.Ordinal)
+        // worktrees/<名前>/HEAD は git worktree で追加した作業ツリーの HEAD。どの作業ツリーが Head をチェックアウトしているかが変わる。
+        return inner is "HEAD" or "packed-refs" || inner.StartsWith("refs/", StringComparison.Ordinal) || IsLinkedWorkTreeHead(inner)
             ? ChangedPathKind.GitReference
             : ChangedPathKind.Irrelevant;
+    }
+
+    /// <summary>git worktree で追加した作業ツリーの HEAD（<c>worktrees/&lt;名前&gt;/HEAD</c>）か判定する。</summary>
+    /// <param name="inner">git のメタデータのフォルダーからの相対パス。区切り文字は <c>/</c>。</param>
+    /// <returns>追加した作業ツリーの HEAD なら <see langword="true"/>。</returns>
+    private static bool IsLinkedWorkTreeHead(string inner) {
+        var parts = inner.Split('/');
+        return parts is ["worktrees", _, "HEAD"];
     }
 }

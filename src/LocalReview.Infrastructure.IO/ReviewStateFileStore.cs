@@ -4,105 +4,96 @@ using LocalReview.Models;
 
 namespace LocalReview.Infrastructure.IO;
 
-/// <summary><c>review.json</c> の内容。</summary>
-/// <param name="Selections">ブランチ名をキーにした範囲セレクターの選択。</param>
+/// <summary>1つの PR のレビューの状態。</summary>
 /// <param name="Marks">ファイルのステータスの記録。</param>
 /// <param name="LastFile">UI で最後に開いたファイルのパス。</param>
-public sealed record ReviewStateDocument(Dictionary<string, ReviewSelection>? Selections, List<ReviewMark>? Marks, string? LastFile = null);
+public sealed record PullReviewState(List<ReviewMark>? Marks, string? LastFile);
 
-/// <summary>レビューの状態を <c>review.json</c> に保存する。書き込むのはサーバーのプロセスだけ。</summary>
+/// <summary><c>review.json</c> の内容。</summary>
+/// <param name="Pulls">PR の ID をキーにしたレビューの状態。</param>
+public sealed record ReviewStateDocument(Dictionary<string, PullReviewState>? Pulls);
+
+/// <summary>PR ごとのレビューの状態を <c>review.json</c> に保存する。書き込むのはサーバーのプロセスだけ。</summary>
 /// <param name="directory">ステートファイルを置くフォルダー。</param>
-public sealed class ReviewStateFileStore(InstanceDirectory directory) : IReviewStateStore {
+public sealed class ReviewStateFileStore(AppDirectory directory) : IReviewStateStore {
     /// <summary>状態を書くファイル名。</summary>
     private const string FileName = "review.json";
 
     /// <summary>ステートファイルを置くフォルダー。</summary>
-    private readonly InstanceDirectory _directory = directory;
+    private readonly AppDirectory _directory = directory;
 
     /// <summary>読み書きを直列化するロック。</summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <inheritdoc/>
-    public async Task<ReviewSelection?> LoadSelectionAsync(string branchKey, CancellationToken cancellationToken) {
+    public async Task<IReadOnlyList<ReviewMark>> LoadMarksAsync(string pullId, CancellationToken cancellationToken) {
         await _gate.WaitAsync(cancellationToken);
         try {
-            return Read().Selections!.GetValueOrDefault(branchKey);
+            return ReadPull(Read(), pullId).Marks!;
         } finally {
             _gate.Release();
         }
     }
 
     /// <inheritdoc/>
-    public async Task SaveSelectionAsync(string branchKey, ReviewSelection selection, CancellationToken cancellationToken) {
+    public async Task SaveMarkAsync(string pullId, ReviewMark mark, CancellationToken cancellationToken) {
         await _gate.WaitAsync(cancellationToken);
         try {
-            var document = Read();
-            document.Selections![branchKey] = selection;
-            Write(document);
+            var pulls = Read();
+            var state = ReadPull(pulls, pullId);
+            pulls[pullId] = state with { Marks = [.. ReviewMarks.Apply(state.Marks!, mark)] };
+            Write(pulls);
         } finally {
             _gate.Release();
         }
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<ReviewMark>> LoadMarksAsync(CancellationToken cancellationToken) {
+    public async Task<string?> LoadLastFileAsync(string pullId, CancellationToken cancellationToken) {
         await _gate.WaitAsync(cancellationToken);
         try {
-            return Read().Marks!;
+            return ReadPull(Read(), pullId).LastFile;
         } finally {
             _gate.Release();
         }
     }
 
     /// <inheritdoc/>
-    public async Task SaveMarkAsync(ReviewMark mark, CancellationToken cancellationToken) {
+    public async Task SaveLastFileAsync(string pullId, string path, CancellationToken cancellationToken) {
         await _gate.WaitAsync(cancellationToken);
         try {
-            var document = Read();
-            Write(document with { Marks = [.. ReviewMarks.Apply(document.Marks!, mark)] });
-        } finally {
-            _gate.Release();
-        }
-    }
-
-    /// <inheritdoc/>
-    public async Task<string?> LoadLastFileAsync(CancellationToken cancellationToken) {
-        await _gate.WaitAsync(cancellationToken);
-        try {
-            return Read().LastFile;
-        } finally {
-            _gate.Release();
-        }
-    }
-
-    /// <inheritdoc/>
-    public async Task SaveLastFileAsync(string path, CancellationToken cancellationToken) {
-        await _gate.WaitAsync(cancellationToken);
-        try {
-            var document = Read();
+            var pulls = Read();
+            var state = ReadPull(pulls, pullId);
             // ファイルを開くたびに呼ばれるので、変わっていなければ書き込まない。
-            if (!string.Equals(document.LastFile, path, StringComparison.Ordinal)) {
-                Write(document with { LastFile = path });
+            if (!string.Equals(state.LastFile, path, StringComparison.Ordinal)) {
+                pulls[pullId] = state with { LastFile = path };
+                Write(pulls);
             }
         } finally {
             _gate.Release();
         }
     }
 
-    /// <summary>ステートファイルを読む。ない項目は空で補い、壊れたファイルは空として扱う。</summary>
-    /// <returns>ステートファイルの内容。<see cref="ReviewStateDocument.Selections"/> と <see cref="ReviewStateDocument.Marks"/> は必ず値を持つ。</returns>
-    private ReviewStateDocument Read() {
+    /// <summary>1つの PR の状態を取り出す。記録がなければ空の状態を返す。</summary>
+    /// <param name="pulls">すべての PR の状態。</param>
+    /// <param name="pullId">PR の ID。</param>
+    /// <returns>PR の状態。<see cref="PullReviewState.Marks"/> は必ず値を持つ。</returns>
+    private static PullReviewState ReadPull(Dictionary<string, PullReviewState> pulls, string pullId) {
+        var state = pulls.GetValueOrDefault(pullId);
+        return new PullReviewState([.. state?.Marks ?? []], state?.LastFile);
+    }
+
+    /// <summary>ステートファイルを読む。壊れたファイルは空として扱う。</summary>
+    /// <returns>PR の ID をキーにした状態。</returns>
+    private Dictionary<string, PullReviewState> Read() {
         var document = JsonFile.Read(_directory.GetFilePath(FileName), StoreJsonContext.Default.ReviewStateDocument);
-        return new ReviewStateDocument(
-            new Dictionary<string, ReviewSelection>(document?.Selections ?? [], StringComparer.Ordinal),
-            [.. document?.Marks ?? []],
-            document?.LastFile);
+        return new Dictionary<string, PullReviewState>(document?.Pulls ?? [], StringComparer.Ordinal);
     }
 
     /// <summary>ステートファイルを書く。</summary>
-    /// <param name="document">書く内容。</param>
-    private void Write(ReviewStateDocument document) {
-        JsonFile.Write(_directory.GetFilePath(FileName), document, StoreJsonContext.Default.ReviewStateDocument);
+    /// <param name="pulls">PR の ID をキーにした状態。</param>
+    private void Write(Dictionary<string, PullReviewState> pulls) {
+        JsonFile.Write(_directory.GetFilePath(FileName), new ReviewStateDocument(pulls), StoreJsonContext.Default.ReviewStateDocument);
     }
 }
 
@@ -114,4 +105,5 @@ public sealed class ReviewStateFileStore(InstanceDirectory directory) : IReviewS
 [JsonSerializable(typeof(ReviewStateDocument))]
 [JsonSerializable(typeof(InstanceInfo))]
 [JsonSerializable(typeof(ThreadBook))]
+[JsonSerializable(typeof(PullBook))]
 internal sealed partial class StoreJsonContext : JsonSerializerContext;

@@ -7,7 +7,7 @@ namespace LocalReview.Infrastructure.IO;
 /// 唯一のインスタンスであることは、ロックファイルを共有なしで開き続けることで保証する。プロセスが終われば OS が自動で解放する。
 /// </summary>
 /// <param name="directory">ステートファイルを置くフォルダー。</param>
-public sealed class InstanceRegistry(InstanceDirectory directory) : IInstanceRegistry {
+public sealed class InstanceRegistry(AppDirectory directory) : IInstanceRegistry {
     /// <summary>サーバーの情報を書くファイル名。</summary>
     private const string InstanceFileName = "instance.json";
 
@@ -15,7 +15,7 @@ public sealed class InstanceRegistry(InstanceDirectory directory) : IInstanceReg
     private const string LockFileName = "server.lock";
 
     /// <summary>ステートファイルを置くフォルダー。</summary>
-    private readonly InstanceDirectory _directory = directory;
+    private readonly AppDirectory _directory = directory;
 
     /// <inheritdoc/>
     public IDisposable? TryAcquireServerLock() {

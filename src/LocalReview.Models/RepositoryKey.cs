@@ -3,13 +3,13 @@ using System.Text;
 
 namespace LocalReview.Models;
 
-/// <summary>作業ツリーごとのインスタンスを識別するキー。</summary>
-public static class InstanceKey {
-    /// <summary>作業ツリーのルートのパスからキーを作る。</summary>
-    /// <param name="workTreeRoot">作業ツリーのルートの絶対パス。区切り文字は <c>/</c> と <c>\</c> のどちらでもよい。</param>
+/// <summary>リポジトリを識別するキー。</summary>
+public static class RepositoryKey {
+    /// <summary>リポジトリの共通フォルダー（<c>git rev-parse --git-common-dir</c>）のパスからキーを作る。</summary>
+    /// <param name="commonDirectory">共通フォルダーの絶対パス。区切り文字は <c>/</c> と <c>\</c> のどちらでもよい。</param>
     /// <returns>正規化したパスの SHA-256 の先頭16桁（小文字の16進数）。</returns>
-    public static string FromWorkTreeRoot(string workTreeRoot) {
-        var normalized = Normalize(workTreeRoot);
+    public static string FromCommonDirectory(string commonDirectory) {
+        var normalized = Normalize(commonDirectory);
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
         return Convert.ToHexStringLower(hash)[..16];
     }

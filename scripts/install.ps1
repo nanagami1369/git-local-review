@@ -28,13 +28,20 @@ $executablePath = Join-Path $InstallDirectory 'lr.exe'
 # 起動中の lr.exe は上書きできないので、先に止めてもらう。
 $running = Get-Process lr -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $executablePath }
 if ($running) {
-    throw "lr が起動中です（PID $($running.Id -join ', ')）。レビューしている作業ツリーで lr stop を実行してから、やり直してください。"
+    throw "lr が起動中です（PID $($running.Id -join ', ')）。lr stop を実行してから、やり直してください。"
 }
 
 # AOT は C++ のビルドツールが要るので、フレームワーク依存で発行する。
 dotnet publish (Join-Path $repositoryRoot 'src\LocalReview.Cli') -c Release -o $InstallDirectory -p:PublishAot=false
 if ($LASTEXITCODE -ne 0) {
     throw "ビルドに失敗しました（dotnet の終了コード $LASTEXITCODE）。"
+}
+
+# 作業ツリーごとにサーバーを動かしていたころのデータ。PR 方式では引き継がないので消す。
+$oldInstances = Join-Path $env:LOCALAPPDATA 'LocalReview\instances'
+if (Test-Path $oldInstances) {
+    Remove-Item $oldInstances -Recurse -Force
+    Write-Host "作業ツリー単位だった以前のデータ（$oldInstances）を削除しました。"
 }
 
 $skillDirectory = Join-Path $HOME '.claude\skills\local-review'

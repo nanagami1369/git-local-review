@@ -4,22 +4,48 @@ using LocalReview.Models;
 
 namespace LocalReview.Infrastructure.Git;
 
-/// <summary>git コマンドで作業ツリーのルートを探す。</summary>
-public sealed class GitWorkTreeLocator : IWorkTreeLocator {
+/// <summary>git コマンドでリポジトリと作業ツリーを探す。</summary>
+public sealed class GitRepositoryLocator : IRepositoryLocator {
     /// <inheritdoc/>
-    public async Task<string?> FindRootAsync(string directory, CancellationToken cancellationToken) {
-        var result = await GitProcess.RunAsync(directory, ["rev-parse", "--show-toplevel"], cancellationToken);
-        if (!result.Succeeded) {
+    public async Task<RepositoryLocation?> LocateAsync(string directory, CancellationToken cancellationToken) {
+        var pathsTask = GitProcess.RunAsync(
+            directory, ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], cancellationToken);
+        // コミットがまだないブランチでも名前を取れるよう、rev-parse ではなく symbolic-ref を使う。detached HEAD なら失敗する。
+        var branchTask = GitProcess.RunAsync(directory, ["symbolic-ref", "--short", "-q", "HEAD"], cancellationToken);
+        var paths = await pathsTask;
+        var branch = await branchTask;
+        var lines = paths.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (!paths.Succeeded || lines.Length < 2) {
             return null;
         }
-        var root = result.Output.Trim();
-        return root.Length == 0 ? null : Path.GetFullPath(root);
+        var currentBranch = branch.Succeeded ? branch.Output.Trim() : "";
+        return new RepositoryLocation(
+            Path.GetFullPath(lines[0]),
+            Path.GetFullPath(lines[1]),
+            currentBranch.Length == 0 ? null : currentBranch);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<WorkTreeEntry>?> ListWorkTreesAsync(string commonDirectory, CancellationToken cancellationToken) {
+        if (!Directory.Exists(commonDirectory)) {
+            return null;
+        }
+        var result = await GitProcess.RunAsync(commonDirectory, ["worktree", "list", "--porcelain", "-z"], cancellationToken);
+        return result.Succeeded ? GitOutputParser.ParseWorkTreeList(result.Output) : null;
     }
 }
 
-/// <summary>git コマンドで作業ツリーを操作する。</summary>
-/// <param name="workTree">対象の作業ツリー。</param>
-public sealed class GitRepository(WorkTree workTree) : IGitRepository {
+/// <summary>指定したフォルダーで git を実行する <see cref="GitRepository"/> を作る。</summary>
+public sealed class GitRepositoryFactory : IGitRepositoryFactory {
+    /// <inheritdoc/>
+    public IGitRepository Open(string directory) {
+        return new GitRepository(directory);
+    }
+}
+
+/// <summary>git コマンドでリポジトリを操作する。</summary>
+/// <param name="directory">git を実行するフォルダー。作業ツリーのルートか、リポジトリの共通フォルダー。</param>
+public sealed class GitRepository(string directory) : IGitRepository {
     /// <summary>差分を取得するときに必ず付けるオプション。外部の差分プログラムと表示の加工を止め、名前の変更を検出する。</summary>
     private static readonly string[] DiffOptions = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"];
 
@@ -29,11 +55,8 @@ public sealed class GitRepository(WorkTree workTree) : IGitRepository {
     /// <summary>コミットの情報を取得するときの書式。SHA、短縮 SHA、件名、参照名を NUL で区切る。</summary>
     private const string CommitFormat = "--format=%H%x00%h%x00%s%x00%D";
 
-    /// <summary>reflog に残るブランチ作成時の記録の接頭辞。</summary>
-    private const string CreatedFromPrefix = "branch: Created from ";
-
-    /// <summary>対象の作業ツリー。</summary>
-    private readonly WorkTree _workTree = workTree;
+    /// <summary>git を実行するフォルダー。</summary>
+    private readonly string _directory = directory;
 
     /// <inheritdoc/>
     public async Task<string?> ResolveCommitAsync(string revision, CancellationToken cancellationToken) {
@@ -45,73 +68,15 @@ public sealed class GitRepository(WorkTree workTree) : IGitRepository {
     }
 
     /// <inheritdoc/>
-    public async Task<string?> FindDefaultBranchAsync(CancellationToken cancellationToken) {
-        // 候補をまとめて1回で調べる。origin/HEAD は指している先（symref）を使う。
-        var result = await RunAsync(
-            ["for-each-ref", "--format=%(refname)%00%(symref:short)", "refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"],
-            cancellationToken);
-        var refs = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Split('\0'))
-            .Where(fields => fields.Length >= 2)
-            .ToDictionary(fields => fields[0], fields => fields[1], StringComparer.Ordinal);
-        if (refs.TryGetValue("refs/remotes/origin/HEAD", out var originHead) && originHead.Length > 0) {
-            return originHead;
-        }
-        return refs.ContainsKey("refs/heads/main") ? "main"
-            : refs.ContainsKey("refs/heads/master") ? "master"
-            : null;
-    }
-
-    /// <inheritdoc/>
-    public async Task<HeadState?> GetHeadAsync(CancellationToken cancellationToken) {
-        var result = await RunAsync(["rev-parse", "HEAD", "--abbrev-ref", "HEAD"], cancellationToken);
-        var lines = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (!result.Succeeded || lines.Length < 2) {
-            return null;
-        }
-        return new HeadState(lines[0], lines[1] == "HEAD" ? null : lines[1]);
-    }
-
-    /// <inheritdoc/>
     public async Task<string?> FindMergeBaseAsync(string left, string right, CancellationToken cancellationToken) {
         var result = await RunAsync(["merge-base", "--end-of-options", left, right], cancellationToken);
         return result.Succeeded ? result.Output.Trim() : null;
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<BranchCandidate>> ListBranchCandidatesAsync(string? currentBranch, string? defaultBranch, CancellationToken cancellationToken) {
-        // ahead-behind:HEAD は「その参照にだけあるコミット数 HEAD にだけあるコミット数」を返す。後者が merge-base から積んだ数になる。
-        var refs = await RunCheckedAsync(
-            ["for-each-ref", "--format=%(refname)%00%(refname:short)%00%(ahead-behind:HEAD)", "refs/heads", "refs/remotes"],
-            cancellationToken);
-        var upstream = currentBranch is null ? null : await FindUpstreamAsync(cancellationToken);
-        var creationSource = currentBranch is null ? null : await FindCreationSourceAsync(currentBranch, cancellationToken);
-
-        var candidates = new List<BranchCandidate>();
-        foreach (var line in refs.Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
-            var fields = line.Split('\0');
-            if (fields.Length < 3) {
-                continue;
-            }
-            var (fullName, shortName, aheadBehind) = (fields[0], fields[1], fields[2].Split(' '));
-            if (fullName.EndsWith("/HEAD", StringComparison.Ordinal) || shortName == currentBranch || aheadBehind.Length < 2) {
-                continue;
-            }
-            candidates.Add(new BranchCandidate(
-                shortName,
-                fullName.StartsWith("refs/remotes/", StringComparison.Ordinal),
-                int.Parse(aheadBehind[1], System.Globalization.CultureInfo.InvariantCulture),
-                shortName == defaultBranch,
-                shortName == upstream,
-                shortName == creationSource));
-        }
-        return candidates;
-    }
-
-    /// <inheritdoc/>
-    public async Task<IReadOnlyList<LineCommit>> ListLineAsync(string mergeBaseSha, int limit, CancellationToken cancellationToken) {
+    public async Task<IReadOnlyList<LineCommit>> ListLineAsync(string mergeBaseSha, string headSha, int limit, CancellationToken cancellationToken) {
         var output = await RunCheckedAsync(
-            ["log", "--first-parent", CommitFormat, $"-n{limit}", $"{mergeBaseSha}..HEAD", "--"],
+            ["log", "--first-parent", CommitFormat, $"-n{limit}", $"{mergeBaseSha}..{headSha}", "--"],
             cancellationToken);
         return output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(ParseCommit).ToList();
     }
@@ -120,37 +85,6 @@ public sealed class GitRepository(WorkTree workTree) : IGitRepository {
     public async Task<LineCommit> GetCommitAsync(string sha, CancellationToken cancellationToken) {
         var output = await RunCheckedAsync(["show", "-s", CommitFormat, "--end-of-options", sha], cancellationToken);
         return ParseCommit(output.TrimEnd('\n'));
-    }
-
-    /// <summary>現在のブランチの追跡先（push 先）を算出する。</summary>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>追跡先のブランチ名（<c>origin/feature</c> など）。設定されていなければ <see langword="null"/>。</returns>
-    private async Task<string?> FindUpstreamAsync(CancellationToken cancellationToken) {
-        var result = await RunAsync(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], cancellationToken);
-        return result.Succeeded ? result.Output.Trim() : null;
-    }
-
-    /// <summary>
-    /// reflog から、ブランチを作成したときの作成元を探す。
-    /// <c>git switch -c</c> などで作った場合は「HEAD」としか残らないので、そのときは見つからない扱いにする。
-    /// </summary>
-    /// <param name="branch">ブランチ名。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>作成元のブランチ名。分からなければ <see langword="null"/>。</returns>
-    private async Task<string?> FindCreationSourceAsync(string branch, CancellationToken cancellationToken) {
-        var result = await RunAsync(["reflog", "show", "--format=%gs", $"refs/heads/{branch}", "--"], cancellationToken);
-        if (!result.Succeeded) {
-            return null;
-        }
-        var oldest = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
-        if (oldest is null || !oldest.StartsWith(CreatedFromPrefix, StringComparison.Ordinal)) {
-            return null;
-        }
-        var source = oldest[CreatedFromPrefix.Length..].Trim();
-        source = source.StartsWith("refs/heads/", StringComparison.Ordinal) ? source["refs/heads/".Length..]
-            : source.StartsWith("refs/remotes/", StringComparison.Ordinal) ? source["refs/remotes/".Length..]
-            : source;
-        return source == "HEAD" ? null : source;
     }
 
     /// <summary><see cref="CommitFormat"/> で出力した1行をコミットの情報に変換する。</summary>
@@ -225,7 +159,7 @@ public sealed class GitRepository(WorkTree workTree) : IGitRepository {
 
         var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
         var result = await GitProcess.RunAsync(
-            _workTree.Root, ["hash-object", "--stdin-paths"], string.Join('\n', targets) + "\n", cancellationToken);
+            _directory, ["hash-object", "--stdin-paths"], string.Join('\n', targets) + "\n", cancellationToken);
         var lines = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         if (result.Succeeded && lines.Length == targets.Count) {
             for (var i = 0; i < targets.Count; i++) {
@@ -289,7 +223,7 @@ public sealed class GitRepository(WorkTree workTree) : IGitRepository {
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>ファイルの内容。読めなければ <see langword="null"/>。</returns>
     private async Task<byte[]?> TryReadWorkTreeFileAsync(string path, CancellationToken cancellationToken) {
-        var root = Path.GetFullPath(_workTree.Root);
+        var root = Path.GetFullPath(_directory);
         var fullPath = Path.GetFullPath(Path.Combine(root, path));
         var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
         if (!fullPath.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase)) {
@@ -310,7 +244,7 @@ public sealed class GitRepository(WorkTree workTree) : IGitRepository {
             return new HashSet<string>(StringComparer.Ordinal);
         }
         var input = string.Concat(paths.Select(path => $"{path}\0"));
-        var result = await GitProcess.RunAsync(_workTree.Root, ["check-ignore", "--stdin", "-z"], input, cancellationToken);
+        var result = await GitProcess.RunAsync(_directory, ["check-ignore", "--stdin", "-z"], input, cancellationToken);
         // 終了コード 1 は「除外されているパスがない」。それ以外の失敗（サブモジュール内のパスなど）は判定できない。
         if (result.ExitCode is not (0 or 1)) {
             throw new ReviewException($"git check-ignore の実行に失敗しました: {result.Error.Trim()}");
@@ -347,12 +281,12 @@ public sealed class GitRepository(WorkTree workTree) : IGitRepository {
         return lines;
     }
 
-    /// <summary>作業ツリーのルートで git を実行する。</summary>
+    /// <summary>対象のフォルダーで git を実行する。</summary>
     /// <param name="arguments">git に渡す引数。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>実行結果。</returns>
     private Task<GitResult> RunAsync(IEnumerable<string> arguments, CancellationToken cancellationToken) {
-        return GitProcess.RunAsync(_workTree.Root, arguments, cancellationToken);
+        return GitProcess.RunAsync(_directory, arguments, cancellationToken);
     }
 
     /// <summary>作業ツリーのルートで git を実行し、失敗したら例外にする。</summary>

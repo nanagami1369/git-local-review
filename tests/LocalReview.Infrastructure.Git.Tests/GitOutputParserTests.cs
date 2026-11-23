@@ -1,3 +1,4 @@
+using LocalReview.Applications;
 using LocalReview.Models;
 
 namespace LocalReview.Infrastructure.Git.Tests;
@@ -112,5 +113,24 @@ public sealed class GitOutputParserTests {
         var output = "diff --git a/x.png b/x.png\nindex 1..2 100644\nBinary files a/x.png and b/x.png differ\n";
 
         Assert.True(GitOutputParser.ParseUnifiedDiff(output).IsBinary);
+    }
+
+    [Fact]
+    public void 作業ツリーの一覧はパスとブランチを読みbareとdetachedを区別する() {
+        var output = string.Join('\0',
+            "worktree C:/repo/.git", "bare", "",
+            "worktree C:/repo-main", "HEAD 1111", "branch refs/heads/main", "",
+            "worktree C:/repo-feature", "HEAD 2222", "branch refs/heads/feature/a", "",
+            "worktree C:/repo-detached", "HEAD 3333", "detached", "") + "\0";
+
+        var entries = GitOutputParser.ParseWorkTreeList(output);
+
+        Assert.Equal(
+            [
+                new WorkTreeEntry(@"C:\repo-main", "main"),
+                new WorkTreeEntry(@"C:\repo-feature", "feature/a"),
+                new WorkTreeEntry(@"C:\repo-detached", null),
+            ],
+            entries);
     }
 }

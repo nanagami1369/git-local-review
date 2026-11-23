@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Net.Http.Headers;
 using LocalReview.Applications;
 using LocalReview.Cli.Server;
 using LocalReview.Infrastructure.Git;
@@ -10,7 +10,7 @@ using LocalReview.Infrastructure.IO;
 
 namespace LocalReview.Cli;
 
-/// <summary>コマンドから、この作業ツリーのサーバーを探したり起動したりする。</summary>
+/// <summary>コマンドから、ユーザーのサーバーを探したり起動したりする。</summary>
 public static class LocalInstance {
     /// <summary>サーバーの起動を待つ上限。</summary>
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(15);
@@ -18,20 +18,18 @@ public static class LocalInstance {
     /// <summary>サーバーの起動を検証する間隔。</summary>
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>カレントディレクトリを含む作業ツリーを探す。</summary>
+    /// <summary>カレントフォルダーを含むリポジトリを探す。</summary>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>作業ツリー。git リポジトリの外なら <see langword="null"/>。</returns>
-    public static async Task<WorkTree?> FindWorkTreeAsync(CancellationToken cancellationToken) {
-        var root = await new GitWorkTreeLocator().FindRootAsync(Environment.CurrentDirectory, cancellationToken);
-        return root is null ? null : new WorkTree(root);
+    /// <returns>リポジトリの場所。git リポジトリの外なら <see langword="null"/>。</returns>
+    public static Task<RepositoryLocation?> FindRepositoryAsync(CancellationToken cancellationToken) {
+        return new GitRepositoryLocator().LocateAsync(Environment.CurrentDirectory, cancellationToken);
     }
 
-    /// <summary>この作業ツリーの、レスポンスを返すサーバーを探す。</summary>
-    /// <param name="workTree">対象の作業ツリー。</param>
+    /// <summary>レスポンスを返すサーバーを探す。</summary>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>サーバーの情報。起動していなければ <see langword="null"/>。</returns>
-    public static async Task<InstanceInfo?> FindRunningAsync(WorkTree workTree, CancellationToken cancellationToken) {
-        var info = CreateRegistry(workTree).Read();
+    public static async Task<InstanceInfo?> FindRunningAsync(CancellationToken cancellationToken) {
+        var info = CreateRegistry().Read();
         if (info is null) {
             return null;
         }
@@ -39,25 +37,32 @@ public static class LocalInstance {
         return await client.PingAsync(cancellationToken) ? info : null;
     }
 
+    /// <summary>サーバーが起動していなければ起動する。</summary>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>サーバーの情報。起動できなければ <see langword="null"/>。</returns>
+    public static async Task<InstanceInfo?> EnsureRunningAsync(CancellationToken cancellationToken) {
+        return await FindRunningAsync(cancellationToken) ?? await StartAsync(cancellationToken);
+    }
+
     /// <summary>サーバーをデタッチしたプロセスとして起動し、レスポンスが返るまで待つ。</summary>
-    /// <param name="workTree">対象の作業ツリー。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>起動したサーバーの情報。サーバーが異常終了した、または時間内にレスポンスがなければ <see langword="null"/>。</returns>
-    public static async Task<InstanceInfo?> StartAsync(WorkTree workTree, CancellationToken cancellationToken) {
+    public static async Task<InstanceInfo?> StartAsync(CancellationToken cancellationToken) {
         // ShellExecute で起動すると標準入出力のハンドルを引き継がない。
         // 呼び出し元（Claude Code の Bash など）がサーバーの終了を待たずに戻れるようにするため。
         var startInfo = new ProcessStartInfo(Environment.ProcessPath!) {
-            Arguments = $"serve --root {QuoteArgument(workTree.Root)}",
+            Arguments = "serve",
             UseShellExecute = true,
             WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = workTree.Root,
+            WorkingDirectory = new AppDirectory().Path,
         };
+        Directory.CreateDirectory(startInfo.WorkingDirectory);
         using var process = Process.Start(startInfo);
 
         var deadline = DateTime.UtcNow + StartTimeout;
         while (DateTime.UtcNow < deadline) {
             await Task.Delay(PollInterval, cancellationToken);
-            var info = await FindRunningAsync(workTree, cancellationToken);
+            var info = await FindRunningAsync(cancellationToken);
             if (info is not null) {
                 return info;
             }
@@ -70,10 +75,18 @@ public static class LocalInstance {
     }
 
     /// <summary>サーバーが起動に失敗したときのログファイルのパスを返す。</summary>
-    /// <param name="workTree">対象の作業ツリー。</param>
     /// <returns>ログファイルの絶対パス。</returns>
-    public static string GetServerLogPath(WorkTree workTree) {
-        return new InstanceDirectory(workTree).GetFilePath(ServerHost.LogFileName);
+    public static string GetServerLogPath() {
+        return new AppDirectory().GetFilePath(ServerLog.FileName);
+    }
+
+    /// <summary>ブラウザで開く URL を作る。トークンを添えるので、サーバーの再起動後に開いても認証が通る。</summary>
+    /// <param name="instance">サーバーの情報。</param>
+    /// <param name="pullId">開く PR の ID。<see langword="null"/> なら PR 一覧。</param>
+    /// <returns>URL。</returns>
+    public static string BuildPageUrl(InstanceInfo instance, string? pullId) {
+        var path = pullId is null ? "/" : $"/pulls/{Uri.EscapeDataString(pullId)}";
+        return $"{instance.BaseUrl}{path}?token={instance.Token}";
     }
 
     /// <summary>デフォルトのブラウザで URL を開く。</summary>
@@ -82,19 +95,10 @@ public static class LocalInstance {
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
     }
 
-    /// <summary>作業ツリーの登録情報を扱うオブジェクトを作る。</summary>
-    /// <param name="workTree">対象の作業ツリー。</param>
+    /// <summary>サーバーの登録情報を扱うオブジェクトを作る。</summary>
     /// <returns>登録情報を扱うオブジェクト。</returns>
-    private static InstanceRegistry CreateRegistry(WorkTree workTree) {
-        return new InstanceRegistry(new InstanceDirectory(workTree));
-    }
-
-    /// <summary>コマンドライン引数として渡せるよう二重引用符で囲む。末尾の <c>\</c> は引用符をエスケープしないよう重ねる。</summary>
-    /// <param name="value">囲む値。Windows のパスなので <c>"</c> は含まない。</param>
-    /// <returns>囲んだ値。</returns>
-    private static string QuoteArgument(string value) {
-        var escaped = value.EndsWith('\\') ? $"{value}\\" : value;
-        return $"\"{escaped}\"";
+    private static InstanceRegistry CreateRegistry() {
+        return new InstanceRegistry(new AppDirectory());
     }
 }
 
@@ -105,14 +109,20 @@ public sealed record ServerReply(HttpStatusCode StatusCode, string Body) {
     /// <summary>成功したか。</summary>
     public bool IsSuccess => (int)StatusCode is >= 200 and < 300;
 
+    /// <summary>エラーのレスポンスを取り出す。</summary>
+    /// <returns>エラーのレスポンス。JSON でなければ本文をメッセージにしたもの。</returns>
+    public ErrorResponse Error() {
+        try {
+            return JsonSerializer.Deserialize(Body, ApiJsonContext.Default.ErrorResponse) ?? new ErrorResponse(Body);
+        } catch (JsonException) {
+            return new ErrorResponse(Body);
+        }
+    }
+
     /// <summary>エラーのレスポンスからメッセージを取り出す。</summary>
     /// <returns>メッセージ。取り出せなければ本文そのもの。</returns>
     public string ErrorMessage() {
-        try {
-            return JsonSerializer.Deserialize(Body, ApiJsonContext.Default.ErrorResponse)?.Message ?? Body;
-        } catch (JsonException) {
-            return Body;
-        }
+        return Error().Message;
     }
 }
 
@@ -150,21 +160,64 @@ public sealed class InstanceClient : IDisposable {
     }
 
     /// <summary>サーバーの状態を取得する。</summary>
+    /// <param name="directory">リポジトリの状況を知りたいフォルダー。<see langword="null"/> ならサーバーの状態だけ。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>サーバーの状態。</returns>
-    public async Task<StatusResponse> GetStatusAsync(CancellationToken cancellationToken) {
-        var reply = await SendAsync(HttpMethod.Get, "/api/agent/status", null, RequestTimeout, cancellationToken);
+    public async Task<StatusResponse> GetStatusAsync(string? directory, CancellationToken cancellationToken) {
+        var query = directory is null ? "" : $"?directory={Uri.EscapeDataString(directory)}";
+        var reply = await SendAsync(HttpMethod.Get, $"/api/agent/status{query}", null, RequestTimeout, cancellationToken);
         return JsonSerializer.Deserialize(EnsureSuccess(reply), ApiJsonContext.Default.StatusResponse)!;
     }
 
     /// <summary>スレッドを取得する。</summary>
+    /// <param name="directory">PR を指定しないときに、対象のリポジトリを決めるフォルダー。</param>
+    /// <param name="pullId">対象の PR の ID。<see langword="null"/> ならリポジトリのアクティブな PR すべて。</param>
     /// <param name="awaitingOnly">Claude の返事を待っているスレッドだけにするなら <see langword="true"/>。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>スレッド。</returns>
-    public async Task<AgentThreadsResponse> GetThreadsAsync(bool awaitingOnly, CancellationToken cancellationToken) {
-        var path = awaitingOnly ? "/api/agent/threads?open=true" : "/api/agent/threads";
-        var reply = await SendAsync(HttpMethod.Get, path, null, RequestTimeout, cancellationToken);
-        return JsonSerializer.Deserialize(EnsureSuccess(reply), ApiJsonContext.Default.AgentThreadsResponse)!;
+    /// <returns>サーバーのレスポンス。</returns>
+    public Task<ServerReply> GetThreadsAsync(string directory, string? pullId, bool awaitingOnly, CancellationToken cancellationToken) {
+        var query = $"?directory={Uri.EscapeDataString(directory)}&open={(awaitingOnly ? "true" : "false")}";
+        if (pullId is not null) {
+            query += $"&pull={Uri.EscapeDataString(pullId)}";
+        }
+        return SendAsync(HttpMethod.Get, $"/api/agent/threads{query}", null, RequestTimeout, cancellationToken);
+    }
+
+    /// <summary>PR を起票する。</summary>
+    /// <param name="request">起票のリクエスト。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>サーバーのレスポンス。</returns>
+    public Task<ServerReply> CreatePullAsync(CreatePullRequest request, CancellationToken cancellationToken) {
+        var content = JsonSerializer.Serialize(request, ApiJsonContext.Default.CreatePullRequest);
+        return SendAsync(HttpMethod.Post, "/api/agent/pulls", content, RequestTimeout, cancellationToken);
+    }
+
+    /// <summary>PR を書き換える。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="request">書き換えのリクエスト。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>サーバーのレスポンス。</returns>
+    public Task<ServerReply> EditPullAsync(string pullId, EditPullRequest request, CancellationToken cancellationToken) {
+        var content = JsonSerializer.Serialize(request, ApiJsonContext.Default.EditPullRequest);
+        return SendAsync(HttpMethod.Patch, $"/api/agent/pulls/{Uri.EscapeDataString(pullId)}", content, RequestTimeout, cancellationToken);
+    }
+
+    /// <summary>リポジトリの PR を一覧する。</summary>
+    /// <param name="directory">対象のリポジトリを決めるフォルダー。</param>
+    /// <param name="state">絞り込む状態。<c>active</c>、<c>archived</c>、<c>all</c>。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>サーバーのレスポンス。</returns>
+    public Task<ServerReply> ListPullsAsync(string directory, string state, CancellationToken cancellationToken) {
+        var query = $"?directory={Uri.EscapeDataString(directory)}&state={state}";
+        return SendAsync(HttpMethod.Get, $"/api/agent/pulls{query}", null, RequestTimeout, cancellationToken);
+    }
+
+    /// <summary>PR を取得する。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>サーバーのレスポンス。</returns>
+    public Task<ServerReply> GetPullAsync(string pullId, CancellationToken cancellationToken) {
+        return SendAsync(HttpMethod.Get, $"/api/agent/pulls/{Uri.EscapeDataString(pullId)}", null, RequestTimeout, cancellationToken);
     }
 
     /// <summary>Claude にユーザーの未配信メッセージが来るまで待つ。期限は設けない。</summary>

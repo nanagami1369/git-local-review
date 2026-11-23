@@ -10,8 +10,14 @@ public sealed class ReviewNotifier(EventHub hub) : IReviewNotifier {
     private readonly EventHub _hub = hub;
 
     /// <inheritdoc/>
-    public void ThreadsChanged(string path) {
-        var data = JsonSerializer.Serialize(new ThreadsChangedEvent(path), ApiJsonContext.Default.ThreadsChangedEvent);
+    public void PullChanged(string pullId) {
+        var data = JsonSerializer.Serialize(new PullChangedEvent(pullId), ApiJsonContext.Default.PullChangedEvent);
+        _hub.Publish(new ServerEvent("pull", data));
+    }
+
+    /// <inheritdoc/>
+    public void ThreadsChanged(string pullId, string path) {
+        var data = JsonSerializer.Serialize(new ThreadsChangedEvent(pullId, path), ApiJsonContext.Default.ThreadsChangedEvent);
         _hub.Publish(new ServerEvent("threads", data));
     }
 
@@ -22,7 +28,8 @@ public sealed class ReviewNotifier(EventHub hub) : IReviewNotifier {
     }
 
     /// <inheritdoc/>
-    public void WorkTreeChanged() {
-        _hub.Publish(new ServerEvent("changes", "{}"));
+    public void DiffChanged(string pullId) {
+        var data = JsonSerializer.Serialize(new PullChangedEvent(pullId), ApiJsonContext.Default.PullChangedEvent);
+        _hub.Publish(new ServerEvent("changes", data));
     }
 }

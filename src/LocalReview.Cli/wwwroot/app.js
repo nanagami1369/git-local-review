@@ -14,21 +14,34 @@ const CHANGE_LABELS = {
   TypeChanged: { badge: "T", css: "is-type-changed", text: "種類の変更" },
 };
 
+/** URL から表示する画面を決める。/ は PR 一覧、/pulls/{id} は PR 詳細。 */
+const route = (() => {
+  const match = /^\/pulls\/([^/]+)$/.exec(location.pathname);
+  return match ? { page: "pull", pullId: decodeURIComponent(match[1]) } : { page: "list", pullId: null };
+})();
+
 const state = {
+  /** 表示中の PR の ID。PR 一覧の画面では null。 */
+  pullId: route.pullId,
+  /** 表示中の PR（/api/ui/pulls/{id} のレスポンス）。 */
+  pull: null,
+  /** PR 一覧（/api/ui/pulls のレスポンスの pulls）。 */
+  pulls: [],
+  /** PR 一覧で表示している状態のタブ。 */
+  listState: "Active",
   range: null,
   files: [],
-  baseCandidates: null,
   statuses: {},
   openThreads: {},
   selectedPath: null,
   lastFileJson: null,
-  /** 最後に読み込んだ変更一覧（/api/ui/changes のレスポンス）の JSON。内容が変わったときだけ一覧を作り直すために使う。 */
+  /** 最後に読み込んだ変更一覧（changes のレスポンス）の JSON。内容が変わったときだけ一覧を作り直すために使う。 */
   lastChangesJson: null,
   /** 作業ツリーの変更を受けて再取得している最中か。 */
   refreshing: false,
   /** 再取得している最中に、次の変更イベントが届いたか。 */
   refreshQueued: false,
-  /** 表示中のファイルの差分とスレッド（/api/ui/file のレスポンス）。 */
+  /** 表示中のファイルの差分とスレッド（file のレスポンス）。 */
   view: null,
   /** 行範囲の選択。{ path, side: "old" | "new", anchor, start, end }。 */
   selection: null,
@@ -40,6 +53,8 @@ const state = {
   showResolved: false,
   /** 次の描画で、メッセージ欄を最新まで送るスレッドの ID。ユーザーが返信した直後に使う。 */
   scrollToLatest: new Set(),
+  /** 差分を一度でも読み込んだか。「ファイル」タブを初めて開いたときに読み込む。 */
+  filesLoaded: false,
   stopped: false,
 };
 
@@ -48,11 +63,12 @@ const elements = {
   fileSummary: document.getElementById("file-summary"),
   diffView: document.getElementById("diff-view"),
   worktreeName: document.getElementById("worktree-name"),
-  compareBranch: document.getElementById("compare-branch"),
   connectionNotice: document.getElementById("connection-notice"),
   errorToast: document.getElementById("error-toast"),
   statusMenu: document.getElementById("status-menu"),
   agentState: document.getElementById("agent-state"),
+  pullList: document.getElementById("pull-list"),
+  pullBody: document.getElementById("pull-body"),
 };
 
 // ---- API ----
@@ -74,6 +90,11 @@ async function api(path, options = {}) {
   return response.json();
 }
 
+/** 表示中の PR の API の基準パス。 */
+function pullApi(suffix) {
+  return `/api/ui/pulls/${encodeURIComponent(state.pullId)}${suffix}`;
+}
+
 function showError(error) {
   elements.errorToast.textContent = error instanceof Error ? error.message : String(error);
   elements.errorToast.hidden = false;
@@ -84,24 +105,28 @@ function showError(error) {
 // ---- コミット列上のポイント ----
 
 /**
- * 現在のブランチのコミット列を、古い順のポイントの配列にする。
- * 先頭が merge-base、続いてコミット列のコミット、最後が作業中の変更。
+ * Head のコミット列を、古い順のポイントの配列にする。
+ * 先頭が merge-base、続いてコミット列のコミット、最後が最新。
+ * 最新は、Head をチェックアウトしている作業ツリーがあれば作業中の変更、なければ Head のコミットそのもの（コミット列の一番新しいコミットと同じなので、そちらは並べない）。
  */
 function linePoints() {
   const range = state.range;
   if (!range) { return []; }
   const points = [{ point: { kind: "MergeBase", sha: null }, commit: range.mergeBase, isMergeBase: true }];
-  [...range.line].reverse().forEach((commit) => {
+  const hasWorkTree = Boolean(range.workTreeRoot);
+  const commits = [...range.line].reverse();
+  const headCommit = hasWorkTree ? null : (commits.pop() ?? range.mergeBase);
+  commits.forEach((commit) => {
     points.push({ point: { kind: "Commit", sha: commit.sha }, commit });
   });
-  points.push({ point: { kind: "WorkingTree", sha: null }, isWorkingTree: true });
+  points.push({ point: { kind: "Latest", sha: null }, commit: headCommit, isLatest: true, isWorkingTree: hasWorkTree });
   return points;
 }
 
 function positionOf(point) {
   const points = linePoints();
   if (point.kind === "MergeBase") { return 0; }
-  if (point.kind === "WorkingTree") { return points.length - 1; }
+  if (point.kind === "Latest") { return points.length - 1; }
   const index = points.findIndex((item) => item.point.kind === "Commit" && item.point.sha === point.sha);
   return index < 0 ? 0 : index;
 }
@@ -111,16 +136,17 @@ function pointLabel(item) {
   return `${item.commit.shortSha} ${item.commit.subject}`;
 }
 
-/** ポイントの表示名を書き込む。merge-base には「分岐点」バッジを添える。 */
+/** ポイントの表示名を書き込む。merge-base には「分岐点」、作業ツリーがないときの最新には「最新」のバッジを添える。 */
 function renderPoint(container, item) {
   const text = document.createElement("span");
   text.className = "point-text";
   text.textContent = pointLabel(item);
   container.replaceChildren(text);
-  if (item.isMergeBase) {
+  const badgeText = item.isMergeBase ? "分岐点" : item.isLatest && !item.isWorkingTree ? "最新" : null;
+  if (badgeText) {
     const badge = document.createElement("span");
     badge.className = "merge-base-badge";
-    badge.textContent = "分岐点";
+    badge.textContent = badgeText;
     container.append(badge);
   }
 }
@@ -213,11 +239,18 @@ function createOption({ title, meta, labels, chips, disabled, current, onChoose 
   return li;
 }
 
+function createNote(text) {
+  const li = document.createElement("li");
+  li.className = "picker-note";
+  li.textContent = text;
+  return li;
+}
+
 // ---- 範囲の変更 ----
 
 async function changeSelection(selection) {
   try {
-    state.range = await api("/api/ui/range", { method: "PUT", body: JSON.stringify(selection) });
+    state.range = await api(pullApi("/range"), { method: "PUT", body: JSON.stringify(selection) });
   } catch (error) {
     showError(error);
     return;
@@ -226,69 +259,7 @@ async function changeSelection(selection) {
   await loadChanges();
 }
 
-// ---- Base ----
-
-const basePopover = createPopover("base-trigger", "base-popover", async () => {
-  const search = document.getElementById("base-search");
-  search.value = "";
-  renderBaseOptions();
-  search.focus();
-  try {
-    state.baseCandidates = await api("/api/ui/base-candidates");
-  } catch (error) {
-    state.baseCandidates = [];
-    showError(error);
-  }
-  renderBaseOptions();
-});
-
-function renderBaseOptions() {
-  const list = document.getElementById("base-options");
-  const filter = document.getElementById("base-search").value.trim().toLowerCase();
-  list.replaceChildren();
-  if (state.baseCandidates === null) {
-    list.append(createNote("読み込み中…"));
-    return;
-  }
-  const candidates = state.baseCandidates.filter((candidate) => !filter || candidate.name.toLowerCase().includes(filter));
-  if (candidates.length === 0) {
-    list.append(createNote("該当するブランチはありません。"));
-    return;
-  }
-  for (const candidate of candidates) {
-    const chips = [];
-    if (candidate.isDefault) { chips.push("既定"); }
-    if (candidate.isCreationSource) { chips.push("作成元"); }
-    if (candidate.isUpstream) { chips.push("追跡先"); }
-    const meta = candidate.commitsSinceFork === 0
-      ? "このブランチは現在の位置を含んでいます（差分は作業中の変更だけ）"
-      : `${candidate.commitsSinceFork} コミット前で合流`;
-    list.append(createOption({
-      title: candidate.name,
-      meta,
-      chips,
-      current: candidate.name === state.range?.baseBranch,
-      onChoose: () => chooseBase(candidate.name),
-    }));
-  }
-}
-
-function createNote(text) {
-  const li = document.createElement("li");
-  li.className = "picker-note";
-  li.textContent = text;
-  return li;
-}
-
-/** Base → 変更前 → 変更後 の順に依存するので、Base を変えたら後ろの2つをデフォルトに戻す。 */
-function chooseBase(name) {
-  basePopover.close();
-  return changeSelection({ baseBranch: name, from: { kind: "MergeBase" }, to: { kind: "WorkingTree" } });
-}
-
-document.getElementById("base-search").addEventListener("input", renderBaseOptions);
-
-// ---- 範囲（から → まで） ----
+// ---- 範囲（変更前 → 変更後） ----
 
 function createRangePopover(end) {
   const popover = createPopover(`${end}-trigger`, `${end}-popover`, () => {
@@ -309,7 +280,7 @@ function renderRangeOptions(end, popover) {
   const toPosition = positionOf(state.range.selection.to);
   for (let position = points.length - 1; position >= 0; position--) {
     const item = points[position];
-    if (end === "from" && item.isWorkingTree) { continue; }
+    if (end === "from" && item.isLatest) { continue; }
     if (end === "to" && item.isMergeBase) { continue; }
     // 変更前はいつでも全部選べる（選ぶと変更後がデフォルトに戻る）。変更後は変更前より新しいポイントだけ。
     const disabled = end === "to" && position <= fromPosition;
@@ -317,13 +288,16 @@ function renderRangeOptions(end, popover) {
     let meta;
     if (item.isWorkingTree) {
       meta = "未コミットの変更を含む現在の状態";
+    } else if (item.isLatest) {
+      meta = "Head のコミット（どの作業ツリーでもチェックアウトしていない）";
     } else if (item.isMergeBase) {
-      meta = `${state.range.baseBranch ?? "HEAD"} と分かれた地点`;
+      meta = `${state.range.base} と分かれた地点`;
     }
+    const chips = item.isMergeBase ? ["分岐点"] : item.isLatest && !item.isWorkingTree ? ["最新"] : [];
     list.append(createOption({
       title: pointLabel(item),
       meta,
-      chips: item.isMergeBase ? ["分岐点"] : [],
+      chips,
       labels: item.commit?.labels,
       disabled,
       current,
@@ -332,24 +306,20 @@ function renderRangeOptions(end, popover) {
         const selection = { ...state.range.selection };
         selection[end] = item.point;
         if (end === "from") {
-          selection.to = { kind: "WorkingTree" };
+          selection.to = { kind: "Latest" };
         }
         changeSelection(selection);
       },
     }));
   }
   if (state.range.isLineTruncated) {
-    list.append(createNote(`線が長いため、新しい方から ${state.range.line.length} 件だけ表示しています。`));
+    list.append(createNote(`コミット列が長いため、新しい方から ${state.range.line.length} 件だけ表示しています。`));
   }
 }
 
 function renderRange() {
   const range = state.range;
   if (!range) { return; }
-  elements.compareBranch.textContent = range.compareBranch ?? "HEAD（ブランチなし）";
-  const baseTrigger = document.getElementById("base-trigger");
-  baseTrigger.textContent = range.baseBranch ?? "なし（HEAD）";
-  baseTrigger.title = range.selection.baseBranch ? "" : "既定ブランチ";
   const fromItem = currentFromItem();
   const toItem = currentToItem();
   const fromTrigger = document.getElementById("from-trigger");
@@ -358,6 +328,10 @@ function renderRange() {
   fromTrigger.title = fromItem.commit ? `${fromItem.commit.sha}\n${fromItem.commit.subject}` : "";
   renderPoint(toTrigger, toItem);
   toTrigger.title = toItem.commit ? `${toItem.commit.sha}\n${toItem.commit.subject}` : "";
+  elements.worktreeName.textContent = range.workTreeRoot ? `作業ツリー: ${range.workTreeRoot}` : "作業ツリー: なし（コミット済みの内容だけ）";
+  elements.worktreeName.title = range.workTreeRoot
+    ? "Head をチェックアウトしている作業ツリー。未コミットの変更も差分に含みます。"
+    : "Head はどの作業ツリーでもチェックアウトしていないので、コミット済みの内容だけを表示します。";
 }
 
 function sideLabels() {
@@ -501,7 +475,7 @@ function setupStatusMenu() {
 async function setStatus(path, status) {
   if (statusOf(path) === status) { return; }
   try {
-    const changes = await api("/api/ui/status", { method: "PUT", body: JSON.stringify({ path, status }) });
+    const changes = await api(pullApi("/status"), { method: "PUT", body: JSON.stringify({ path, status }) });
     state.files = changes.files;
     state.statuses = changes.statuses;
   } catch (error) {
@@ -1211,7 +1185,7 @@ async function createThread(selection, body, button) {
   if (!body.trim()) { return; }
   button.disabled = true;
   try {
-    await api("/api/ui/threads", {
+    await api(pullApi("/threads"), {
       method: "POST",
       body: JSON.stringify({ path: selection.path, side: SIDES[selection.side].api, startLine: selection.start, endLine: selection.end, body }),
     });
@@ -1448,10 +1422,11 @@ async function changeThread(path, button) {
 }
 
 /**
- * 本文の Markdown のうち、段落、箇条書き（- / *）、太字（**）、インラインコード、コードブロックだけを表示に反映する。
+ * 本文の Markdown のうち、段落、箇条書き（- / * と 1. の番号付き）、太字（**）、インラインコード、コードブロックだけを表示に反映する。
+ * rich を指定すると（PR の Description）、見出し（#）とリンク（[文字](URL)）も反映する。リンクは http / https だけを有効にする。
  * HTML は解釈せず、すべて文字として扱う。
  */
-function renderMarkdown(text) {
+function renderMarkdown(text, { rich = false } = {}) {
   const fragment = document.createDocumentFragment();
   const parts = text.split(/^```[^\n]*\n?/m);
   parts.forEach((part, index) => {
@@ -1463,26 +1438,39 @@ function renderMarkdown(text) {
       return;
     }
     for (const block of part.split(/\n\s*\n/)) {
-      if (block.trim()) { appendMarkdownBlock(fragment, block.trim().split("\n")); }
+      if (block.trim()) { appendMarkdownBlock(fragment, block.trim().split("\n"), rich); }
     }
   });
   return fragment;
 }
 
-/** 空行で区切られた1ブロックを、連続する箇条書きの行は ul、それ以外は改行付きの p にして追加する。 */
-function appendMarkdownBlock(container, lines) {
+/** 空行で区切られた1ブロックを、見出しは h、連続する箇条書きの行は ul / ol、それ以外は改行付きの p にして追加する。 */
+function appendMarkdownBlock(container, lines, rich) {
   let paragraph = null;
   let list = null;
   for (const line of lines) {
-    const item = /^\s*[-*]\s+(.*)$/.exec(line);
+    const heading = rich ? /^(#{1,6})\s+(.*)$/.exec(line) : null;
+    if (heading) {
+      paragraph = null;
+      list = null;
+      // ページの見出し（h1）より下の階層にする。
+      const element = document.createElement(`h${Math.min(heading[1].length + 1, 6)}`);
+      appendInlineMarkdown(element, heading[2], rich);
+      container.append(element);
+      continue;
+    }
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    const numbered = bullet ? null : /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    const item = bullet ?? numbered;
     if (item) {
       paragraph = null;
-      if (!list) {
-        list = document.createElement("ul");
+      const tag = bullet ? "UL" : "OL";
+      if (list?.tagName !== tag) {
+        list = document.createElement(tag.toLowerCase());
         container.append(list);
       }
       const li = document.createElement("li");
-      appendInlineMarkdown(li, item[1]);
+      appendInlineMarkdown(li, item[1], rich);
       list.append(li);
       continue;
     }
@@ -1493,13 +1481,15 @@ function appendMarkdownBlock(container, lines) {
       paragraph = document.createElement("p");
       container.append(paragraph);
     }
-    appendInlineMarkdown(paragraph, line);
+    appendInlineMarkdown(paragraph, line, rich);
   }
 }
 
-/** 1行の中のインラインコードと太字を反映して追加する。 */
-function appendInlineMarkdown(container, line) {
-  for (const piece of line.split(/(`[^`]+`|\*\*[^*]+\*\*)/)) {
+/** 1行の中のインラインコードと太字（rich ならリンクも）を反映して追加する。 */
+function appendInlineMarkdown(container, line, rich) {
+  const pattern = rich ? /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\))/ : /(`[^`]+`|\*\*[^*]+\*\*)/;
+  for (const piece of line.split(pattern)) {
+    const link = rich ? /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(piece) : null;
     if (/^`[^`]+`$/.test(piece)) {
       const code = document.createElement("code");
       code.textContent = piece.slice(1, -1);
@@ -1508,6 +1498,13 @@ function appendInlineMarkdown(container, line) {
       const strong = document.createElement("strong");
       strong.textContent = piece.slice(2, -2);
       container.append(strong);
+    } else if (link && /^https?:\/\//i.test(link[2])) {
+      const anchor = document.createElement("a");
+      anchor.href = link[2];
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.textContent = link[1];
+      container.append(anchor);
     } else if (piece) {
       container.append(piece);
     }
@@ -1599,8 +1596,10 @@ const LINE_NUMBER_WIDTH = 56;
 
 // ---- 読み込み ----
 
+/** 「ファイル」タブを表示しているときだけ、開いているファイルを URL のハッシュに残す。 */
 function updateLocationHash() {
-  const hash = state.selectedPath ? `#file=${encodeURIComponent(state.selectedPath)}` : "";
+  if (document.getElementById("files").hidden) { return; }
+  const hash = state.selectedPath ? `#file=${encodeURIComponent(state.selectedPath)}` : "#files";
   history.replaceState(null, "", `${location.pathname}${hash}`);
 }
 
@@ -1628,7 +1627,7 @@ async function loadFile() {
     return;
   }
   try {
-    const view = await api(`/api/ui/file?path=${encodeURIComponent(path)}`);
+    const view = await api(pullApi(`/file?path=${encodeURIComponent(path)}`));
     if (path !== state.selectedPath) { return; }
     // 差分が同じでも範囲の表示名が変わればヘッダーを再描画する。
     const json = JSON.stringify([view, sideLabels()]);
@@ -1691,7 +1690,7 @@ function restoreThreadScrolls(scrolls) {
 
 async function loadChanges() {
   try {
-    const changes = await api("/api/ui/changes");
+    const changes = await api(pullApi("/changes"));
     // 自動の再取得で内容が同じなら、一覧と範囲セレクターを作り直さない。開いているメニューやスクロール位置を保つため。
     const json = JSON.stringify(changes);
     const unchanged = json === state.lastChangesJson;
@@ -1737,7 +1736,7 @@ function showNotice(text) {
   elements.connectionNotice.hidden = !text;
 }
 
-/** UI 右上に、Claude（lr wait）が待機しているかを出す。 */
+/** 右上に、Claude（lr wait）が待機しているかを出す。 */
 function renderAgentState(waiting) {
   elements.agentState.classList.toggle("is-waiting", waiting);
   elements.agentState.textContent = waiting ? "● Claude 待機中" : "○ Claude 未接続";
@@ -1749,18 +1748,16 @@ function renderAgentState(waiting) {
 async function loadSession() {
   try {
     const session = await api("/api/ui/session");
-    elements.worktreeName.textContent = session.workTreeName;
-    elements.worktreeName.title = session.workTreeRoot;
-    document.title = `${session.workTreeName} - LocalReview`;
     renderAgentState(session.agentWaiting);
-    return session;
   } catch (error) {
     showError(error);
   }
 }
 
-function connectEvents() {
-  const source = new EventSource("/api/ui/events");
+/** SSE でサーバーのイベントを受け取る。PR 詳細では PR を指定し、その PR の差分の変化も受け取る。 */
+function connectEvents(handlers) {
+  const query = state.pullId ? `?pull=${encodeURIComponent(state.pullId)}` : "";
+  const source = new EventSource(`/api/ui/events${query}`);
   let disconnected = false;
   source.addEventListener("open", () => {
     showNotice("");
@@ -1768,7 +1765,7 @@ function connectEvents() {
     if (disconnected) {
       disconnected = false;
       loadSession();
-      loadChanges();
+      handlers.reconnected();
     }
   });
   source.addEventListener("error", () => {
@@ -1780,19 +1777,213 @@ function connectEvents() {
   source.addEventListener("agent", (event) => {
     renderAgentState(JSON.parse(event.data).waiting);
   });
-  source.addEventListener("changes", () => {
-    refreshChanges();
-  });
-  source.addEventListener("threads", (event) => {
-    if (JSON.parse(event.data).path === state.selectedPath) {
-      loadFile();
-    }
-  });
+  source.addEventListener("pull", (event) => handlers.pull?.(JSON.parse(event.data)));
+  source.addEventListener("changes", (event) => handlers.changes?.(JSON.parse(event.data)));
+  source.addEventListener("threads", (event) => handlers.threads?.(JSON.parse(event.data)));
   return source;
 }
 
-async function init() {
-  const session = await loadSession();
+function setupServerStop(events) {
+  document.getElementById("server-stop").addEventListener("click", async () => {
+    if (!confirm("サーバーを終了しますか？\nPR、コメント、ステータスは保存されているので、lr open で再開できます。")) { return; }
+    try {
+      await api("/api/ui/shutdown", { method: "POST" });
+      state.stopped = true;
+      events.close();
+      showNotice("サーバーを終了しました。lr open で再開できます。");
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
+function formatDate(value) {
+  return new Date(value).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" });
+}
+
+function createBranchPair(pull) {
+  const pair = document.createElement("span");
+  pair.className = "branch-pair";
+  const base = document.createElement("span");
+  base.className = "branch-name";
+  base.textContent = pull.base;
+  const arrow = document.createElement("span");
+  arrow.className = "range-arrow";
+  arrow.textContent = "←";
+  const head = document.createElement("span");
+  head.className = "branch-name";
+  head.textContent = pull.head;
+  pair.append(base, arrow, head);
+  pair.title = `${pull.head} を ${pull.base} に向けた PR`;
+  return pair;
+}
+
+// ---- PR 一覧 ----
+
+async function loadPulls() {
+  try {
+    const response = await api("/api/ui/pulls");
+    state.pulls = response.pulls;
+    renderPullList();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function renderPullList() {
+  const counts = { Active: 0, Archived: 0 };
+  for (const pull of state.pulls) { counts[pull.state] += 1; }
+  for (const tab of document.querySelectorAll(".list-tab")) {
+    const tabState = tab.dataset.state;
+    tab.textContent = `${tabState === "Active" ? "アクティブ" : "アーカイブ済み"} ${counts[tabState]}`;
+    tab.classList.toggle("is-current", tabState === state.listState);
+    tab.setAttribute("aria-pressed", String(tabState === state.listState));
+  }
+
+  const pulls = state.pulls.filter((pull) => pull.state === state.listState);
+  if (pulls.length === 0) {
+    const message = document.createElement("p");
+    message.className = "pull-list-empty";
+    message.textContent = state.listState === "Active"
+      ? "PR はまだありません。Claude Code に「PR 出して」と頼むと起票されます。"
+      : "アーカイブ済みの PR はありません。";
+    elements.pullList.replaceChildren(message);
+    return;
+  }
+
+  // リポジトリごとにまとめ、リポジトリの中は更新日時の新しい順。リポジトリは一番新しい PR の順。
+  const groups = new Map();
+  for (const pull of [...pulls].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))) {
+    if (!groups.has(pull.repositoryKey)) { groups.set(pull.repositoryKey, []); }
+    groups.get(pull.repositoryKey).push(pull);
+  }
+  const fragment = document.createDocumentFragment();
+  for (const group of groups.values()) {
+    const section = document.createElement("section");
+    section.className = "repository-group";
+    const heading = document.createElement("h2");
+    heading.className = "repository-heading";
+    heading.textContent = group[0].repository;
+    if (group[0].repositoryMissing) {
+      const missing = document.createElement("span");
+      missing.className = "repository-missing";
+      missing.textContent = "リポジトリが見つかりません";
+      heading.append(missing);
+    }
+    const list = document.createElement("ul");
+    list.className = "pull-rows";
+    for (const pull of group) { list.append(createPullRow(pull)); }
+    section.append(heading, list);
+    fragment.append(section);
+  }
+  elements.pullList.replaceChildren(fragment);
+}
+
+function createPullRow(pull) {
+  const li = document.createElement("li");
+  const link = document.createElement("a");
+  link.className = "pull-row";
+  link.href = `/pulls/${encodeURIComponent(pull.id)}`;
+  const id = document.createElement("span");
+  id.className = "pull-id";
+  id.textContent = pull.id;
+  const title = document.createElement("span");
+  title.className = "pull-row-title";
+  title.textContent = pull.title;
+  const updated = document.createElement("span");
+  updated.className = "pull-row-updated";
+  updated.textContent = formatDate(pull.updatedAt);
+  updated.title = "最後に更新した日時";
+  link.append(id, title, createBranchPair(pull));
+  if (pull.awaitingHuman > 0) {
+    const replies = document.createElement("span");
+    replies.className = "pull-row-replies";
+    replies.textContent = `💬 ${pull.awaitingHuman}`;
+    replies.title = `Claude が返信したスレッドが ${pull.awaitingHuman} 件あります`;
+    link.append(replies);
+  }
+  link.append(updated);
+  li.append(link);
+  return li;
+}
+
+function initPullList() {
+  document.getElementById("pull-list-page").hidden = false;
+  for (const tab of document.querySelectorAll(".list-tab")) {
+    tab.addEventListener("click", () => {
+      state.listState = tab.dataset.state;
+      renderPullList();
+    });
+  }
+  const events = connectEvents({
+    reconnected: loadPulls,
+    pull: loadPulls,
+    threads: loadPulls,
+  });
+  setupServerStop(events);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && !state.stopped) { loadPulls(); }
+  });
+  loadPulls();
+}
+
+// ---- PR 詳細 ----
+
+async function loadPull() {
+  try {
+    state.pull = await api(pullApi(""));
+    renderPullHeader();
+    return state.pull;
+  } catch (error) {
+    document.getElementById("pull-title").textContent = error.message;
+    showError(error);
+    return null;
+  }
+}
+
+function renderPullHeader() {
+  const pull = state.pull;
+  document.getElementById("pull-id").textContent = pull.id;
+  document.getElementById("pull-title").textContent = pull.title;
+  document.getElementById("pull-repository").textContent = pull.repository;
+  document.getElementById("branch-pair").replaceWith(Object.assign(createBranchPair(pull), { id: "branch-pair" }));
+  document.title = `${pull.title} - LocalReview`;
+  elements.pullBody.replaceChildren(pull.body
+    ? renderMarkdown(pull.body, { rich: true })
+    : Object.assign(document.createElement("p"), { className: "pull-body-empty", textContent: "Description はありません。" }));
+}
+
+/** タブは URL のハッシュで持つ。#files か #file=... ならファイル、それ以外は概要。 */
+function currentTab() {
+  return /^#files?($|=)/.test(location.hash) ? "files" : "overview";
+}
+
+function showTab(tab) {
+  for (const button of document.querySelectorAll(".pull-tab")) {
+    const isCurrent = button.dataset.tab === tab;
+    button.classList.toggle("is-current", isCurrent);
+    button.setAttribute("aria-selected", String(isCurrent));
+  }
+  document.getElementById("overview").hidden = tab !== "overview";
+  document.getElementById("files").hidden = tab !== "files";
+  if (tab === "files" && !state.filesLoaded) {
+    state.filesLoaded = true;
+    loadChanges();
+  }
+}
+
+function chooseTab(tab) {
+  showTab(tab);
+  if (tab === "files") {
+    updateLocationHash();
+  } else {
+    history.replaceState(null, "", location.pathname);
+  }
+}
+
+async function initPullPage() {
+  document.getElementById("pull-page").hidden = false;
+  const pull = await loadPull();
   restoreDrafts();
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && currentSelection() && !event.target.closest?.("textarea, input")) {
@@ -1800,12 +1991,30 @@ async function init() {
     }
   });
   // URL にファイルの指定がなければ、最後に開いたファイル（サーバーの再起動前のものを含む）から始める。
-  state.selectedPath = pathFromHash() ?? session?.lastFile ?? null;
-  const events = connectEvents();
+  state.selectedPath = pathFromHash() ?? pull?.lastFile ?? null;
+  const events = connectEvents({
+    reconnected: () => {
+      loadPull();
+      if (state.filesLoaded) { loadChanges(); }
+    },
+    pull: (data) => {
+      if (data.pullId === state.pullId) { loadPull(); }
+    },
+    changes: (data) => {
+      if (data.pullId === state.pullId && state.filesLoaded) { refreshChanges(); }
+    },
+    threads: (data) => {
+      if (data.pullId === state.pullId && data.path === state.selectedPath && state.filesLoaded) { loadFile(); }
+    },
+  });
+  setupServerStop(events);
 
+  for (const button of document.querySelectorAll(".pull-tab")) {
+    button.addEventListener("click", () => chooseTab(button.dataset.tab));
+  }
   document.getElementById("range-reset").addEventListener("click", async () => {
     try {
-      state.range = await api("/api/ui/range/reset", { method: "POST" });
+      state.range = await api(pullApi("/range/reset"), { method: "POST" });
       renderRange();
       await loadChanges();
     } catch (error) {
@@ -1818,24 +2027,23 @@ async function init() {
   document.getElementById("reload").addEventListener("click", () => {
     loadChanges();
   });
-  document.getElementById("server-stop").addEventListener("click", async () => {
-    if (!confirm("このレビューのサーバーを終了しますか？\nコメントやステータスは保存されているので、lr open で再開できます。")) { return; }
-    try {
-      await api("/api/ui/shutdown", { method: "POST" });
-      state.stopped = true;
-      events.close();
-      showNotice("サーバーを終了しました。lr open で再開できます。");
-    } catch (error) {
-      showError(error);
-    }
-  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && !state.stopped) {
-      loadChanges();
+      loadPull();
+      if (state.filesLoaded) { loadChanges(); }
     }
   });
 
-  await loadChanges();
+  showTab(currentTab());
+}
+
+function init() {
+  loadSession();
+  if (route.page === "pull") {
+    initPullPage();
+  } else {
+    initPullList();
+  }
 }
 
 init();

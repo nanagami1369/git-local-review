@@ -18,6 +18,10 @@ public static class EmbeddedAssets {
         foreach (var (resource, route, contentType) in Assets) {
             var content = ReadResource(assembly, resource);
             app.MapGet(route, () => Results.Bytes(content, contentType));
+            if (route == "/") {
+                // PR 詳細の画面も同じ HTML で、app.js が URL から画面を切り替える。
+                app.MapGet("/pulls/{id}", () => Results.Bytes(content, contentType));
+            }
         }
         // アイコンは用意しない。ブラウザがリクエストしたときに 404 をコンソールへ出さないよう空で返す。
         app.MapGet("/favicon.ico", () => Results.NoContent());

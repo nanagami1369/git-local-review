@@ -8,12 +8,12 @@ public static class ServiceCollectionExtensions {
     /// <param name="services">サービスコレクション。</param>
     /// <returns>サービスコレクション。</returns>
     public static IServiceCollection AddLocalReviewApplications(this IServiceCollection services) {
+        services.AddSingleton<PullService>();
         services.AddSingleton<RangeService>();
         services.AddSingleton<DiffService>();
         services.AddSingleton<ReviewStatusService>();
         services.AddSingleton<AgentInbox>();
         services.AddSingleton<ThreadService>();
-        services.AddSingleton<ChangeMonitor>();
         return services;
     }
 }

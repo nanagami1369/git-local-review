@@ -83,7 +83,7 @@ public sealed class ThreadBookTests {
     }
 
     private static (ThreadBook Book, ReviewThread Thread) CreateThread(ThreadBook book) {
-        return book.Create("src/a.cs", ThreadSide.New, 2, 3, ["b", "c"], "ここ大丈夫？", Now);
+        return book.Create("p-1", "src/a.cs", ThreadSide.New, 2, 3, ["b", "c"], "ここ大丈夫？", Now);
     }
 }
 
@@ -119,7 +119,7 @@ public sealed class ThreadAnchorsTests {
 
     [Fact]
     public void 同じ位置の行の内容が変わればoutdatedにする() {
-        var thread = ThreadBook.Empty.Create("a.cs", ThreadSide.New, 2, 3, ["B", "c"], "本文", DateTimeOffset.UnixEpoch).Thread;
+        var thread = ThreadBook.Empty.Create("p-1", "a.cs", ThreadSide.New, 2, 3, ["B", "c"], "本文", DateTimeOffset.UnixEpoch).Thread;
         var lines = ThreadAnchors.MapLines(Rows, ThreadSide.New);
 
         Assert.False(ThreadAnchors.IsOutdated(thread, lines));
@@ -160,7 +160,7 @@ public sealed class ThreadAnchorsTests {
     }
 
     private static ReviewThread CreateThread(int startLine, int endLine, IReadOnlyList<string> snapshot) {
-        return ThreadBook.Empty.Create("a.cs", ThreadSide.New, startLine, endLine, snapshot, "本文", DateTimeOffset.UnixEpoch).Thread;
+        return ThreadBook.Empty.Create("p-1", "a.cs", ThreadSide.New, startLine, endLine, snapshot, "本文", DateTimeOffset.UnixEpoch).Thread;
     }
 
     private static Dictionary<int, string> Lines(params string[] texts) {

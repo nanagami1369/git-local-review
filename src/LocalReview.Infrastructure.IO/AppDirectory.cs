@@ -1,18 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using LocalReview.Applications;
-
 namespace LocalReview.Infrastructure.IO;
 
-/// <summary>作業ツリーごとのステートファイルを置くフォルダー。<c>%LOCALAPPDATA%\LocalReview\instances\&lt;key&gt;</c>。</summary>
-/// <param name="workTree">対象の作業ツリー。</param>
-public sealed class InstanceDirectory(WorkTree workTree) {
+/// <summary>ステートファイルを置くフォルダー。<c>%LOCALAPPDATA%\LocalReview</c>。サーバーはユーザーごとに1つなので、フォルダーも1つ。</summary>
+public sealed class AppDirectory {
     /// <summary>フォルダーの絶対パス。</summary>
     public string Path { get; } = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "LocalReview",
-        "instances",
-        workTree.Key);
+        "LocalReview");
 
     /// <summary>フォルダー内のファイルのパスを返す。フォルダーがなければ作る。</summary>
     /// <param name="fileName">ファイル名。</param>

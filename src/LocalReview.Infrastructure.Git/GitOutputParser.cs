@@ -1,4 +1,5 @@
 using System.Globalization;
+using LocalReview.Applications;
 using LocalReview.Models;
 
 namespace LocalReview.Infrastructure.Git;
@@ -74,6 +75,37 @@ public static class GitOutputParser {
     /// <returns>パスの一覧。</returns>
     public static IReadOnlyList<string> ParsePathList(string output) {
         return output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>
+    /// <c>git worktree list --porcelain -z</c> の出力を解析する。
+    /// 作業ツリーごとに <c>worktree &lt;パス&gt;</c>、<c>HEAD &lt;SHA&gt;</c>、<c>branch &lt;参照名&gt;</c>（または <c>detached</c>）などの項目が NUL で区切られ、
+    /// 作業ツリーの間は空の項目で区切られる。bare リポジトリの項目は作業ツリーではないので除く。
+    /// </summary>
+    /// <param name="output">git の出力。</param>
+    /// <returns>作業ツリーの一覧。パスは区切り文字を OS の形式にそろえた絶対パス。</returns>
+    public static IReadOnlyList<WorkTreeEntry> ParseWorkTreeList(string output) {
+        const string WorkTreePrefix = "worktree ";
+        const string BranchPrefix = "branch refs/heads/";
+        var entries = new List<WorkTreeEntry>();
+        string? root = null;
+        string? branch = null;
+        var isBare = false;
+        foreach (var field in output.Split('\0')) {
+            if (field.Length == 0) {
+                if (root is not null && !isBare) {
+                    entries.Add(new WorkTreeEntry(Path.GetFullPath(root), branch));
+                }
+                (root, branch, isBare) = (null, null, false);
+            } else if (field.StartsWith(WorkTreePrefix, StringComparison.Ordinal)) {
+                root = field[WorkTreePrefix.Length..];
+            } else if (field.StartsWith(BranchPrefix, StringComparison.Ordinal)) {
+                branch = field[BranchPrefix.Length..];
+            } else if (field == "bare") {
+                isBare = true;
+            }
+        }
+        return entries;
     }
 
     /// <summary>

@@ -31,44 +31,37 @@ public sealed class ServerIdentity {
     }
 }
 
-/// <summary>サーバーを起動し、終了まで動かす。</summary>
+/// <summary>サーバーを起動し、終了まで動かす。サーバーはユーザーごとに1つ。</summary>
 public static class ServerHost {
-    /// <summary>起動の失敗や、作業ツリーの監視の停止を記録するログファイル名。</summary>
-    public const string LogFileName = "server.log";
-
     /// <summary>サーバーを起動し、終了するまで待つ。起動中の例外はログファイルに書く。</summary>
-    /// <param name="root">作業ツリーのルート。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>終了コード。他のサーバーがすでに起動していれば何もせず 0。</returns>
-    public static async Task<int> RunAsync(string root, CancellationToken cancellationToken) {
-        var workTree = new WorkTree(Path.GetFullPath(root));
+    public static async Task<int> RunAsync(CancellationToken cancellationToken) {
         try {
-            return await RunCoreAsync(workTree, cancellationToken);
+            return await RunCoreAsync(cancellationToken);
         } catch (Exception exception) {
-            var logPath = new InstanceDirectory(workTree).GetFilePath(LogFileName);
-            await File.AppendAllTextAsync(logPath, $"[{DateTimeOffset.Now:O}] {exception}{Environment.NewLine}", CancellationToken.None);
+            ServerLog.Write(new AppDirectory(), exception.ToString());
             return 1;
         }
     }
 
     /// <summary>サーバーを起動し、終了するまで待つ。</summary>
-    /// <param name="workTree">対象の作業ツリー。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>終了コード。他のサーバーがすでに起動していれば何もせず 0。</returns>
-    private static async Task<int> RunCoreAsync(WorkTree workTree, CancellationToken cancellationToken) {
+    private static async Task<int> RunCoreAsync(CancellationToken cancellationToken) {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
         builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default));
         builder.Services
-            .AddSingleton(workTree)
             .AddSingleton(TimeProvider.System)
             .AddSingleton<ServerIdentity>()
             .AddSingleton<ActivityTracker>()
             .AddSingleton<EventHub>()
             .AddSingleton<IReviewNotifier, ReviewNotifier>()
+            .AddSingleton<PullWatchServices>()
+            .AddSingleton<PullWatchRegistry>()
             .AddHostedService<IdleShutdownService>()
-            .AddHostedService<WorkTreeWatchService>()
             .AddLocalReviewGit()
             .AddLocalReviewIO()
             .AddLocalReviewApplications();
@@ -88,7 +81,7 @@ public static class ServerHost {
         await app.StartAsync(cancellationToken);
         var identity = app.Services.GetRequiredService<ServerIdentity>();
         identity.SetPort(GetListeningPort(app));
-        registry.Write(new InstanceInfo(Environment.ProcessId, identity.Port, identity.Token, workTree.Root));
+        registry.Write(new InstanceInfo(Environment.ProcessId, identity.Port, identity.Token));
         try {
             await app.WaitForShutdownAsync(cancellationToken);
         } finally {
