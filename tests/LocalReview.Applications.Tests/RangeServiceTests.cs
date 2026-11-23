@@ -194,6 +194,24 @@ public sealed class RangeServiceTests {
     }
 
     [Fact]
+    public async Task 選んでいた以前のHeadがサーバーの起動中にgcされたら分岐点に戻す() {
+        var (service, repository, pull, store) = Create();
+        await service.GetCurrentAsync(pull, Token);
+        Rebase(repository);
+        await service.ChangeAsync(pull.Id, new ReviewSelection(RangePoint.PreviousHead("C3"), RangePoint.Latest), Token);
+        repository.Commits.Remove("C3");
+
+        var range = await service.GetCurrentAsync(Saved(store, pull.Id), Token);
+
+        Assert.Equal(RangePoint.MergeBase, range.Selection.From);
+        Assert.Equal("M1", range.FromSha);
+        Assert.False(Assert.Single(range.PreviousHeads).IsAvailable);
+        var exception = await Assert.ThrowsAsync<ReviewException>(() =>
+            service.ChangeAsync(pull.Id, new ReviewSelection(RangePoint.PreviousHead("C3"), RangePoint.Latest), Token));
+        Assert.Contains("取得できません", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task 終わりに以前のHeadは選べない() {
         var (service, _, pull, _) = Create();
 

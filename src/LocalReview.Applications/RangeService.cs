@@ -140,12 +140,18 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
             pull = await _pullService.RecordHeadAsync(pull.Id, new HeadRecord(headSha, mergeBaseSha, _timeProvider.GetUtcNow()), cancellationToken);
         }
         var previousHeads = await FindPreviousHeadsAsync(git, pull, headSha, mergeBaseSha, line, cancellationToken);
-
         var from = selection.From;
         var to = selection.To;
+        if (from.Kind == RangePointKind.PreviousHead) {
+            previousHeads = await ConfirmPreviousHeadAsync(git, pull, headSha, from.Sha!, previousHeads, cancellationToken);
+        }
+
         var fromPosition = FindPosition(from, mergeBaseSha, line, previousHeads);
         var toPosition = FindPosition(to, mergeBaseSha, line, previousHeads);
         if (strict) {
+            if (from.Kind == RangePointKind.PreviousHead && fromPosition is null) {
+                throw new ReviewException($"以前の Head {from.Sha![..Math.Min(7, from.Sha!.Length)]} のコミットは取得できません（gc された可能性があります）。");
+            }
             if (fromPosition is null || toPosition is null) {
                 throw new ReviewException("選んだコミットが Head のコミット列の上にありません。");
             }
@@ -253,6 +259,31 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
             }
         }
         return previousHeads;
+    }
+
+    /// <summary>
+    /// 範囲の始まりに選んだ以前の Head のコミットが、今も取得できるか確かめる。
+    /// 以前の Head の判定はキャッシュしているので、サーバーの起動中に gc されたコミットを取得できるものとして扱ったままになる。
+    /// 差分を取る直前に確かめ、取得できなければキャッシュを捨てて取得できないものとして扱う。
+    /// </summary>
+    /// <param name="git">git の操作。</param>
+    /// <param name="pull">PR。</param>
+    /// <param name="headSha">今の Head のコミット SHA。</param>
+    /// <param name="selectedSha">選んだ以前の Head のコミット SHA。</param>
+    /// <param name="previousHeads">以前の Head。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>以前の Head。選んだものが取得できなければ、それを取得できないものにした一覧。</returns>
+    private async Task<IReadOnlyList<PreviousHead>> ConfirmPreviousHeadAsync(
+        IGitRepository git, PullRequest pull, string headSha, string selectedSha, IReadOnlyList<PreviousHead> previousHeads, CancellationToken cancellationToken) {
+        var selected = previousHeads.SingleOrDefault(previous => previous.IsAvailable && string.Equals(previous.Sha, selectedSha, StringComparison.Ordinal));
+        if (selected is null || await git.ResolveCommitAsync(selectedSha, cancellationToken) is not null) {
+            return previousHeads;
+        }
+        var unavailable = selected with { Subject = "", IsAvailable = false };
+        lock (_previousHeadCacheGate) {
+            _previousHeadCache[(pull.RepositoryKey, selectedSha, headSha)] = unavailable;
+        }
+        return previousHeads.Select(previous => ReferenceEquals(previous, selected) ? unavailable : previous).ToList();
     }
 
     /// <summary>記録した Head が以前の Head（今の Head の祖先でない）か調べ、表示する情報を集める。</summary>
