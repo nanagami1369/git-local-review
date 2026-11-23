@@ -1,6 +1,14 @@
 # LocalReview 設計
 
-ローカルの git 差分を Azure DevOps の PR のようにまとめて見ながら、Claude Code と一緒にレビューするためのツール。
+Claude Code の作業を、本番の PR（GitHub / Azure DevOps）に出す前に、PR と同じ形で受け取ってレビューするためのツール。
+
+- Claude Code がブランチを指定して PR を起票し、Title と Description で「何を、どういう意図でやったか」を書く
+- ユーザーは PR の一覧から選んで差分を見て、行にコメントする。Claude Code はスレッドで返信し、コードや Description を直す
+- 見終わった PR はユーザーがアーカイブする
+
+サーバーはユーザーごとに1つ動かす。複数の worktree や、add-dir で複数のリポジトリにまたがる Claude Code のセッションが並行して作業していても、1つの一覧でまとめて受け取れる。どのブランチをチェックアウトしていても、任意のブランチの PR を見られる。
+
+PR としての挙動（差分の取り方、Head の扱い、force push の後の比較）は GitHub の PR に合わせる。git 自体は二点比較も三点比較も持っていて PR の概念がないので、迷ったときは「GitHub ならどうなるか」で決める。Azure DevOps からは、更新（Update）単位で差分を見せる考え方だけを借りる。
 
 ## 1. 要件
 
@@ -8,24 +16,30 @@
 
 | # | 要件 |
 |---|---|
-| R1 | 現在のブランチ（Compare）を、選んだ Base ブランチとの merge-base からの差分としてファイルごとに表示する。範囲は自分のブランチのコミット列上で「から → まで」を選べ、デフォルトは「分岐点 → 未コミットの変更を含む現在の状態」。リセットボタンでデフォルトに戻せる |
-| R2 | 差分の行範囲を選んでコメントするとスレッドができる。スレッドで Claude Code とやり取りし、UI からでもターミナルからでも同じ会話を続けられる |
-| R3 | スレッドは「解決」にできる。解決済みのスレッドは再び開ける |
-| R4 | ファイルごとにステータスを付ける。`Unreviewed` / `Reviewed` / `Pending` / `Rejected` の4種類で、デフォルトは `Unreviewed` |
-| R5 | ステータスを付けた後にそのファイルの内容が変わったら、`Unreviewed` に戻す |
-| R6 | ファイルの内容が変わっても、コメントは「古いコードへのコメント（outdated）」として残す |
-| R7 | 起動が軽い |
-| R8 | 作業ツリー（clone した単位。worktree はそれぞれ別）ごとに起動するインスタンスは1つまで。サブフォルダーで起動しても、そのフォルダーを含む作業ツリーのインスタンスを使う |
+| R1 | Claude Code が Base と Head のブランチ、Title、Description（Markdown）を指定して PR を起票する。Title、Description、Base は起票後も Claude Code が書き換えられる |
+| R2 | PR は「アクティブ」と「アーカイブ済み」の2つの状態を持つ。UI の一覧は状態ごとに表示する |
+| R3 | PR の差分を、Base との merge-base から Head までの変更としてファイルごとに表示する。Head がどこかの作業ツリーでチェックアウトされていれば、未コミットの変更も含める |
+| R4 | 差分の範囲を、Head のコミット単位（更新）で「変更前 → 変更後」と選べる。デフォルトは「分岐点 → 最新」。rebase や force push で消えたコミットも、以前の Head として変更前に選べる |
+| R5 | 差分の行範囲を選んでコメントするとスレッドができる。スレッドで Claude Code とやり取りし、UI からでもターミナルからでも同じ会話を続けられる |
+| R6 | スレッドは「解決」にできる。解決済みのスレッドは再び開ける |
+| R7 | ファイルごとにステータスを付ける。`Unreviewed` / `Reviewed` / `Pending` / `Rejected` の4種類で、デフォルトは `Unreviewed`。ステータスは PR ごとに持つ |
+| R8 | ステータスを付けた後にそのファイルの内容が変わったら、`Unreviewed` に戻す |
+| R9 | ファイルの内容が変わっても、コメントは「古いコードへのコメント（outdated）」として残す |
+| R10 | PR をアーカイブできるのはユーザーだけ。アーカイブ済みの PR は読み取り専用になる。アーカイブから戻すのはユーザーも Claude Code もできる |
+| R11 | 起動が軽い |
+| R12 | 起動するサーバーはユーザーごとに1つまで。PR はリポジトリ（`git rev-parse --git-common-dir` の単位）に属する。同じ clone の worktree 同士は PR を共有し、別の clone は別のリポジトリとして扱う |
 
 ### AI に渡すもの
 
 | 区分 | 内容 |
 |---|---|
-| 渡す | スレッド（対象コード、コメント、やり取り、解決状態） |
+| 渡す | PR（Title、Description、Base、Head、状態）、スレッド（対象コード、コメント、やり取り、解決状態）、アーカイブとアーカイブからの戻し |
 | 渡さない | ファイルのステータス |
-| 作らない | Approve / Reject の機能 |
+| 作らない | Approve / Reject / Merge の機能 |
 
-このツールは本番のレビュー（GitHub / Azure DevOps）の前に考えを整理する場。ユーザーのその場の判断が AI に伝わると、AI がコミットや push を止めてしまうおそれがあるため、判断は渡さない。
+- **Approve と Merge を作らない理由**：このツールは本番の PR の前段。ここで Approve しても意味がなく、マージは本番の PR で行う
+- **ステータスを渡さない理由**：ステータスはレビュー途中の仮の判断。ユーザーが一度「良い」と思ったファイルに後から問題が見つかることはよくある。AI がステータスを確定した合意として扱うと、「さっき良いと言った」と扱われ、判断を覆しにくくなる。これを避けるため、仮の判断は渡さない
+- **アーカイブを渡す理由**：アーカイブは「この PR は見終わった」という事実で、仮の判断ではない。Claude Code が待つのをやめ、その件を閉じたと分かるように渡す
 
 ### 制約
 
@@ -37,15 +51,15 @@
 
 ```
 ┌─────────────┐   HTTP + SSE   ┌──────────────────────┐   git CLI
-│ ブラウザ     │◀──────────────▶│ lr サーバー           │──────────▶ リポジトリ
-│ レビュー画面 │                │ 作業ツリー             │
-└─────────────┘                │ ごとに1プロセス        │──────────▶ %LOCALAPPDATA%\LocalReview
+│ ブラウザ     │◀──────────────▶│ lr サーバー           │──────────▶ リポジトリ（複数）
+│ レビュー画面 │                │ ユーザーごとに         │
+└─────────────┘                │ 1プロセス             │──────────▶ %LOCALAPPDATA%\LocalReview
                                └──────────────────────┘            （状態の保存先）
                                          ▲ HTTP
                                          │
 ┌─────────────┐  Bash で実行   ┌──────────┴───────────┐
 │ Claude Code │───────────────▶│ lr コマンド           │
-│             │◀── 標準出力 ───│ （薄いクライアント）   │
+│ （複数可）   │◀── 標準出力 ───│ （薄いクライアント）   │
 └─────────────┘                └──────────────────────┘
 ```
 
@@ -54,31 +68,71 @@
 - UI は素の HTML / CSS / JS。実行ファイルに埋め込んで配信する
 - git の操作は `git` コマンドを直接呼ぶ
 
-## 3. 利用の流れ
+### 単位の整理
 
-1. Claude Code のセッション中に「レビューしよう」と言う
+| 単位 | 持つもの |
+|---|---|
+| ユーザー | サーバー、PR の一覧、ID の採番 |
+| リポジトリ（`--git-common-dir`） | ブランチ、PR |
+| 作業ツリー | 未コミットの変更 |
+| PR | 範囲の選択、スレッド、ステータス、Head の記録 |
+| Claude Code のセッション | 待ち受けるリポジトリの集合（add-dir で複数になりうる） |
+
+1つのブランチをチェックアウトできる作業ツリーは、同じリポジトリの中で1つだけ（git の制約）。そのため、Head の未コミットの変更がどの作業ツリーにあるかは `git worktree list` で一意に決まる。
+
+## 3. Skill による利用の流れ
+
+同梱の Skill（第8節）は、次の流れで lr を使う。
+
+1. Claude Code のセッション中に「レビューしよう」「PR 出して」と言う
 2. Claude Code が Skill に従って次を実行する
-   1. `lr open`：この作業ツリーのサーバーがなければ起動し、ブラウザでレビュー UI を開く。起動済みなら UI を開くだけ
-   2. `lr threads --open`：前回から返事をしていないスレッドを受け取り、返信する
-   3. `lr wait` をバックグラウンドで実行する
-3. ユーザーがブラウザで差分を見て、コメントする
+   1. `lr pr list`：このリポジトリで、Head が今のブランチのアクティブな PR を探す
+   2. なければ `lr pr create` で起票する。あれば、必要に応じて `lr pr edit` で Title と Description を今の内容に合わせる
+   3. `lr open <PR ID>`：サーバーがなければ起動し、ブラウザでその PR を開く
+   4. `lr threads --open`：前回から返事をしていないスレッドを受け取り、返信する
+   5. `lr wait` をバックグラウンドで実行する
+3. ユーザーがブラウザで Description と差分を見て、コメントする
 4. `lr wait` がコメントを出力して終了し、Claude Code が通知を受けて再開する
-5. Claude Code が内容を読み、`lr reply` で返信し、もう一度 `lr wait` を実行する。以降 3〜5 を繰り返す
-6. Claude Code のセッションを閉じると `lr wait` も終わる。サーバーは残る
-7. サーバーは、ブラウザも `lr wait` も接続していない状態が30分続くと自動で終了する
-8. 次のセッションでは 1 からやり直す。スレッドとステータスは保存されているので続きから再開できる
+5. Claude Code が内容を読み、`lr reply` で返信する。必要ならコードを直してコミットし、Description も直す。もう一度 `lr wait` を実行する。以降 3〜5 を繰り返す
+6. ユーザーが見終わったら PR をアーカイブする。`lr wait` がアーカイブを出力し、Claude Code はその件を閉じる
+7. Claude Code のセッションを閉じると `lr wait` も終わる。サーバーは残る
+8. サーバーは、ブラウザも `lr wait` も接続していない状態が30分続くと自動で終了する
+9. 次のセッションでは 1 からやり直す。PR、スレッド、ステータスは保存されているので続きから再開できる。アーカイブ済みの PR のブランチで作業を再開するときは、Claude Code が `lr pr unarchive` で戻す
 
 ## 4. コマンド
 
 | コマンド | 動作 | 主な利用者 |
 |---|---|---|
-| `lr open [--base <rev>]` | サーバーを起動（または再利用）してブラウザを開く。サーバーの準備ができたら終了する | ユーザー / Claude |
-| `lr status` | サーバーの稼働状況、URL、`lr wait` の待機有無、未返信スレッドの数を出す | ユーザー / Claude |
-| `lr threads [--open]` | スレッドを JSON で出す。`--open` は「未解決で、最後のメッセージがユーザー」のスレッドだけ | Claude |
-| `lr wait` | Claude に未配信のユーザーのメッセージが来るまで待ち、来たら JSON で出して終了する | Claude |
+| `lr open [<PR ID>]` | サーバーを起動（または再利用）してブラウザを開く。PR ID を省略すると一覧を開く。サーバーの準備ができたら終了する | ユーザー / Claude |
+| `lr status` | サーバーの稼働状況、URL、`lr wait` が待ち受けているリポジトリ、このリポジトリのアクティブな PR と未返信スレッドの数を出す | ユーザー / Claude |
+| `lr pr create --base <branch> [--head <branch>] --title <title> [--body <text> \| --body-file <path>]` | PR を起票する。`--head` の既定は今のブランチ。`--body-file -` で標準入力から読む | Claude |
+| `lr pr edit <PR ID> [--title <title>] [--body <text> \| --body-file <path>] [--base <branch>]` | Title、Description、Base を書き換える。指定したものだけ変える | Claude |
+| `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す。既定はアクティブだけ | Claude |
+| `lr pr show <PR ID>` | PR の詳細（Title、Description、Base、Head、状態、スレッドの件数）を JSON で出す | Claude |
+| `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す | Claude |
+| `lr threads [<PR ID>] [--open]` | スレッドを JSON で出す。PR ID を省略すると、このリポジトリのアクティブな PR すべてが対象。`--open` は「未解決で、最後のメッセージがユーザー」のスレッドだけ | Claude |
+| `lr wait [--repo <path>]...` | 対象のリポジトリで、Claude に未配信のイベントが来るまで待ち、来たら JSON で出して終了する。`--repo` を省略すると今のリポジトリが対象 | Claude |
 | `lr reply <threadId> [-m <本文>]` | 標準入力（または `-m`）の本文をスレッドに返信する | Claude |
 | `lr stop` | サーバーを終了する | ユーザー |
 | `lr serve` | サーバー本体。`lr open` が内部で起動する | 内部用 |
+
+- オプション名は `gh pr create` / `gh pr edit` に合わせる。Claude Code が慣れている形にするため
+- PR ID は `p-7`、スレッド ID は `t-12` の形で、サーバー全体で一意に採番する。PR ID とスレッド ID を指定するコマンドは、どのフォルダーで実行してもよい
+- 「このリポジトリ」は、カレントフォルダーから `git rev-parse --git-common-dir` で求める
+
+### `lr pr create` の規則
+
+- Head はローカルのブランチ。Base はローカルのブランチか、リモート追跡ブランチ（`origin/main` など）
+- Base と Head が同じブランチなら拒否する
+- 同じリポジトリで、同じ Head のアクティブな PR は1つまで。すでにあれば、その PR ID を出して終了コード 5 で終わる（Claude Code は `lr pr edit` に切り替える）
+- 同じ Head のアーカイブ済みの PR があるときは、起票したうえで「アーカイブ済みの PR p-3 が同じ Head にあります。続きなら lr pr unarchive を使えます」と1行添える
+- Head は起票後に変えられない（GitHub と同じ）
+
+出力例:
+
+```
+起票しました（p-7）: http://127.0.0.1:50249/pulls/p-7
+```
 
 ### 終了コード
 
@@ -86,16 +140,18 @@
 |---|---|
 | 0 | 成功 |
 | 1 | その他のエラー |
-| 2 | この作業ツリーのサーバーが起動していない、または git リポジトリの外で実行した |
-| 3 | 指定したスレッドが存在しない |
-| 4 | 別の `lr wait` がすでに待機中 |
+| 2 | サーバーが起動していない、または git リポジトリの外で実行した |
+| 3 | 指定した PR またはスレッドが存在しない |
+| 4 | 指定したリポジトリのどれかを、別の `lr wait` がすでに待ち受けている |
+| 5 | 同じ Head のアクティブな PR がすでにある（`lr pr create`、`lr pr unarchive`） |
+| 6 | PR がアーカイブ済みで変更できない（`lr pr edit`、`lr reply`） |
 
 ### `lr wait` の詳細
 
 - サーバーに long-poll で接続し、レスポンスが来るまで待つ。期限は設けない
-- ユーザーのメッセージが来たら、1.5秒待ってその間のメッセージもまとめて返す。返したメッセージには配信済みフラグを立てる
-- 起動した時点で未配信のメッセージがあれば、すぐに返して終了する
-- 同時に待機できる `lr wait` は1つまで。2つ目は終了コード 4 で終わる
+- 対象はリポジトリの集合。同じリポジトリを待ち受けられる `lr wait` は1つまで。対象が重なる2つ目は終了コード 4 で終わる。重ならなければ、別の Claude Code のセッションが別のリポジトリを同時に待ち受けられる
+- イベントが来たら、1.5秒待ってその間のイベントもまとめて返す。返したイベントには配信済みフラグを立てる
+- 起動した時点で未配信のイベントがあれば、すぐに返して終了する
 
 出力例:
 
@@ -104,6 +160,7 @@
   "events": [
     {
       "type": "thread.created",
+      "pull": { "id": "p-7", "title": "merge-base の取得を非同期にする", "repository": "C:\\Source\\app" },
       "thread": {
         "id": "t-12",
         "file": "src/Review/DiffService.cs",
@@ -115,12 +172,22 @@
           { "author": "human", "body": "merge-base が取れないとき null で落ちない？" }
         ]
       }
+    },
+    {
+      "type": "pull.archived",
+      "pull": { "id": "p-5", "title": "ログの出力先を変える", "repository": "C:\\Source\\app" }
     }
   ]
 }
 ```
 
-`type` は `thread.created`（新しいスレッド）、`thread.replied`（既存スレッドへのユーザーの返信）、`thread.reopened`（解決済みを再び開いた）の3種類。
+| `type` | 発生するとき |
+|---|---|
+| `thread.created` | ユーザーが新しいスレッドを作った |
+| `thread.replied` | ユーザーが既存のスレッドに返信した |
+| `thread.reopened` | ユーザーが解決済みのスレッドを再び開いた |
+| `pull.archived` | ユーザーが PR をアーカイブした |
+| `pull.unarchived` | ユーザーが PR をアーカイブから戻した（Claude Code 自身が戻した場合は出さない） |
 
 ### `lr reply` の出力
 
@@ -128,7 +195,7 @@
 返信しました（t-12）
 ```
 
-待機中の `lr wait` がないときは、次の1行を続けて出す。Claude Code はこの出力を必ず読むので、lr wait の再起動漏れに気づける。
+そのスレッドのリポジトリを待ち受けている `lr wait` がないときは、次の1行を続けて出す。Claude Code はこの出力を必ず読むので、lr wait の再起動漏れに気づける。
 
 ```
 注意: 待機中の lr wait がありません。次のコメントを受け取るには lr wait をバックグラウンドで起動してください。
@@ -136,12 +203,40 @@
 
 ## 5. UI
 
+画面は「PR 一覧」と「PR 詳細」の2つ。
+
+### PR 一覧
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ LocalReview   [アクティブ 3] [アーカイブ済み 12]          ● Claude 待機中 │
+├──────────────────────────────────────────────────────────────────┤
+│ C:\Source\app                                                    │
+│   p-7  merge-base の取得を非同期にする   main ← feature/async   💬2 │
+│   p-6  設定ファイルの読み込みを整理する   main ← refactor/config     │
+│ C:\Source\tools                                                  │
+│   p-4  バックアップの世代数を設定可能にする  main ← feature/gen   💬1 │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- リポジトリごとにまとめ、リポジトリの中は更新日時の新しい順に並べる。リポジトリの見出しは作業ツリーのルートのパス（そのリポジトリで最後に起票した作業ツリー）
+- 各行に PR ID、Title、Base ← Head、返事待ちのスレッド数（未解決で、最後のメッセージが Claude Code のもの。ユーザーが読むべき件数）を出す
+- 差分の件数やステータスの進み具合は出さない。行ごとに git を呼ぶと一覧が重くなるため
+- PR がなければ「PR はまだありません。Claude Code に『PR 出して』と頼むと起票されます」と出す
+- リポジトリが見つからない（移動・削除した）PR も一覧に残し、「リポジトリが見つかりません」と添える
+
+### PR 詳細
+
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ Compare: my-branch  Base [main ▾]  範囲 [分岐点 ▾]→[作業中の変更 ▾]  ● Claude 待機中 │
+│ ← 一覧   p-7 merge-base の取得を非同期にする               [アーカイブ]  ● Claude 待機中 │
+│ C:\Source\app   main ← feature/async                                        │
+│ [概要] [ファイル]                                                            │
+├────────────────────────────────────────────────────────────────────────────┤
+│ 変更前 [f5f5ab3 initial (分岐点) ▾] → 変更後 [作業中の変更 ▾]   [リセット]      │
 ├───────────────────┬────────────────────────────────────────────────────────┤
 │ ファイル一覧        │ src/Review/DiffService.cs                  [Reviewed ▾] │
-│ ✓ DiffService.cs 2 │  起点 (main との分岐点)      │  終点 (作業中の変更)       │
+│ ✓ DiffService.cs 2 │  変更前                      │  変更後                    │
 │ · GitCli.cs        │ 40  var head = ...          │ 40  var head = ...          │
 │ ? Program.cs   1   │ 41- var base = Find(...);   │ 41+ var mergeBase = await…  │
 │ ✗ app.js           │                             │ ┌ スレッド t-12 ──────────┐ │
@@ -152,46 +247,56 @@
 └───────────────────┴────────────────────────────────────────────────────────┘
 ```
 
+- ヘッダーに PR ID、Title、リポジトリ、Base ← Head、[アーカイブ]（アーカイブ済みなら [戻す]）を出す
+- タブは「概要」と「ファイル」。最初は「概要」を開く。Description を読んでから差分を見る流れにするため
+- 「概要」タブは Description を表示する。Claude Code が Title や Description を書き換えたら SSE で再表示する
+- 「ファイル」タブは範囲セレクター、ファイル一覧、差分表示で構成する
+- アーカイブ済みの PR は上部に「アーカイブ済み（読み取り専用）」と出し、コメント、返信、解決、ステータスの変更をできなくする。差分とスレッドは見られる
+- Head のブランチが消えていたら、最後に記録した Head のコミットで表示し、「Head のブランチが見つかりません」と添える
+
+### Markdown の表示
+
+Description、コメント、やり取りは、Markdown のうち次だけを表示に反映する。
+
+| 要素 | Description | コメント・やり取り |
+|---|---|---|
+| 段落、箇条書き（番号付きを含む）、太字、インラインコード、コードブロック | ○ | ○ |
+| 見出し、リンク | ○ | × |
+
+- リンクは `http` / `https` だけを有効にし、新しいタブで開く
+- HTML のタグはそのまま文字として表示する
+
 ### 範囲セレクター
 
 ```
-Base [main ▾] → Compare review-demo   変更前 [f5f5ab3 initial (分岐点) ▾] → 変更後 [作業中の変更 ▾]   [リセット]
+変更前 [f5f5ab3 initial (分岐点) ▾] → 変更後 [作業中の変更 ▾]   [リセット]
 ```
 
-Base → 変更前 → 変更後 の順に依存させる。前を変えると後ろはデフォルトに戻る（空にはしないので、いつでも正しい差分が表示される）。
+Azure DevOps の「更新（Update）」に当たるものを、Head のコミット単位で選ぶ。Base は PR が持つので、範囲セレクターでは選ばない（変えるときは Claude Code が `lr pr edit --base` で変える）。
 
-| 変えたもの | 後ろの扱い |
-|---|---|
-| Base のブランチ | 変更前 → merge-base、変更後 → 作業中の変更 |
-| 変更前 | 変更後 → 作業中の変更 |
-| 変更後 | なし |
+変更前 → 変更後 の順に依存させる。変更前を変えると、変更後は最新に戻る（空にはしないので、いつでも正しい差分が表示される）。
 
-変更前の候補はいつでもすべて選べる。変更後の候補は変更前より新しいポイントだけ選べる。merge-base もほかのコミットと同じく「短縮 SHA + コミットメッセージ」で表示し、「分岐点」バッジを添える。
+| 候補 | 変更前 | 変更後 |
+|---|---|---|
+| 分岐点（Base との merge-base） | ○ | × |
+| Head のコミット列（merge-base → Head） | ○ | 変更前より新しいものだけ |
+| 作業中の変更（Head がチェックアウトされているときだけ） | × | ○ |
+| 以前の Head（rebase や force push で今のコミット列から外れたもの） | ○ | × |
 
-GitHub / Azure DevOps の PR と同じく、Base のブランチとの**merge-base からの変更**（三点比較）を見る。範囲は自分のブランチのコミット列上で選ぶので、選べるポイントはすべて Compare の祖先になり、二点比較との違いを意識しなくてよい。
+- 最新は、作業中の変更があればそれ、なければ Head のコミット
+- コミットは「短縮 SHA + コミットメッセージ」で表示する。分岐点には「分岐点」バッジ、以前の Head には記録した日時を添え、候補の末尾に「以前の Head」としてまとめる
+- コミット列は first-parent だけを辿る（`git log --first-parent`）。新しい方から200件まで。各コミットにタグやブランチ名をラベルとして付ける
+- 変更前が分岐点かコミット列のときは、GitHub / Azure DevOps の PR と同じく merge-base からの変更（三点比較）になる。選べるポイントはすべて Head の祖先なので、二点比較との違いを意識しなくてよい
+- 変更前が以前の Head のときは、2つのコミットの単純な比較（二点比較）になる。GitHub で force push の後に出る「Compare」と同じ
+- **PR ごとに記憶**：範囲の選択を PR ごとに保存し、次に開いたときに使う。保存したコミットが消えていたら、その部分だけデフォルトに戻す
+- **リセット**：デフォルト（分岐点 → 最新）に戻す
 
-| 項目 | 内容 |
-|---|---|
-| Compare | 現在のブランチを表示するだけ（変更不可）。`git switch` すれば次の読み込みで切り替わる。detached HEAD は「HEAD（ブランチなし）」 |
-| Base | ブランチだけを選ぶ。役割は merge-base を決めること。デフォルトはデフォルトブランチ（`origin/HEAD` の指す先、なければ `main`、`master`） |
-| 変更前・変更後 | 自分のブランチのコミット列（merge-base → コミット → 作業中の変更）の上で選ぶ。デフォルトは「分岐点 → 作業中の変更」で PR 全体と同じ |
+### Head の記録
 
-想定するユースケース。
-
-| ユースケース | 選び方 |
-|---|---|
-| GitHub の PR と同じものを見る | Base `master`、範囲はデフォルト |
-| 未マージの PR から派生したブランチで、自分の変更だけを見る | Base に依存 PR のブランチ |
-| 前回から今回までに、どのコミットで何が変わったかを追う | 変更前・変更後にコミット列上のコミットを選ぶ |
-
-- **Base の候補の並び**：近い順。merge-base から自分のブランチに積んだコミットが少ないほど上に置く（`git for-each-ref --format=%(ahead-behind:HEAD)`）。git はブランチの派生元を記録しないので、親ブランチはユーザーが選ぶ。補助として、次のバッジを付ける
-  - デフォルト：デフォルトブランチ
-  - 作成元：reflog に作成元として記録されたブランチ（`git switch -c` で作ると記録されないので参考情報）
-  - 追跡先：現在のブランチの push 先。親ではないので末尾に回す
-- **範囲の候補**：コミット列は first-parent だけを辿る（`git log --first-parent`）。新しい方から200件まで。各コミットにタグやブランチ名をラベルとして付ける。始まりより新しいポイントを終わりに、終わりより古いポイントを始まりにしか選べない
-- **ブランチごとに記憶**：Base と範囲の選択をブランチ名ごとに `review.json` に保存し、そのブランチに戻ったときに使う。保存したブランチやコミットが消えていたら（削除や rebase）、その部分だけデフォルトに戻す
-- **リセット**：現在のブランチの選択をデフォルト（デフォルトブランチ、merge-base → 作業中の変更）に戻す
-- **squash マージ後**：依存 PR が squash マージされた後は、master から作り直して自分のコミットを cherry-pick する運用なので、ツール側では特別に扱わない
+- サーバーは PR を解決する（UI で開く、`lr pr create` / `lr pr edit`、`lr threads` など）たびに、Head の SHA と merge-base を記録する。前回の記録と同じなら記録しない
+- 記録のうち、今の Head の祖先でなくなったものが「以前の Head」になる
+- サーバーが止まっている間に rebase を何度しても、記録に残るのは止まる前に見た Head だけ。誰も見ていない途中の状態は要らないので、これで十分とする
+- 以前の Head のコミットは、git の reflog から外れて gc されると取得できなくなる（既定では到達できないコミットの reflog は30日で期限切れ）。取得できない記録は候補に「取得できません」と出して選べなくする。リポジトリに独自の ref を作って守ることはしない（第12節 T5）
 
 ### ファイル一覧
 
@@ -202,12 +307,12 @@ GitHub / Azure DevOps の PR と同じく、Base のブランチとの**merge-ba
 
 ### 差分表示
 
-- 左に old 側、右に new 側を並べて表示する。上下に1列で並べる表示は作らない
+- 左に変更前、右に変更後を並べて表示する。上下に1列で並べる表示は作らない
 - 変更のない行は左右の同じ高さに並べる。削除だけ・追加だけの行は、反対側を空欄にして高さをそろえる
 - 左右のスクロールは連動させる
 - 追加されたファイルは左側を空欄に、削除されたファイルは右側を空欄にする
 - 名前の変更は `-M` で検出し、「旧名 → 新名」と表示する
-- 未追跡のファイルも「追加」として表示する
+- 作業中の変更を含むときは、未追跡のファイルも「追加」として表示する
 - バイナリファイルは「バイナリ」とだけ表示する
 - 前後の行は「さらに表示」で広げられる
 - シンタックスハイライトは最初は付けない
@@ -215,14 +320,14 @@ GitHub / Azure DevOps の PR と同じく、Base のブランチとの**merge-ba
 
 ### 差分の自動更新
 
-- サーバーは作業ツリーを `FileSystemWatcher` で監視し、差分が変わった可能性があれば SSE の `changes` イベントで UI に通知する。UI は変更の一覧と表示中のファイルを再取得する
-- 最初の変更から0.5秒待ち、その間の変更をまとめて1回だけ判定する。保存やビルドで続けて起きる変更を1回の通知にするため
-- 通知する変更は次の3つ
-  - 作業ツリーのファイルのうち、`git check-ignore` で除外されないもの。`bin/`、`obj/` などビルドの出力だけが変わったときは通知しない
-  - `.git/HEAD`、`.git/refs/` 配下、`.git/packed-refs`。コミット、チェックアウト、fetch で範囲の解決結果が変わるため
+- サーバーは、ブラウザで開いている PR について、次を `FileSystemWatcher` で監視する。差分が変わった可能性があれば SSE の `changes` イベントで UI に通知し、UI は変更の一覧と表示中のファイルを再取得する
+  - リポジトリの共通フォルダー（`--git-common-dir`）の `refs/` 配下と `packed-refs`。コミット、rebase、fetch で範囲の解決結果が変わるため。worktree で作業していても共通フォルダーを見るので検出できる
+  - Head をチェックアウトしている作業ツリーのファイルのうち、`git check-ignore` で除外されないもの。`bin/`、`obj/` などビルドの出力だけが変わったときは通知しない
   - 変更イベントの取りこぼし（`FileSystemWatcher` のバッファオーバーフロー）と、除外の判定の失敗。どこが変わったか分からないので通知する側に倒す
-- `.git/index`、`.git/objects/` などは見ない。lr 自身が実行する git コマンドもここに書き込むので、見ると通知が止まらなくなる
-- `.git` がファイルの作業ツリー（`git worktree` で追加したものやサブモジュール）では、git のメタデータが別の場所にあるので、コミットやチェックアウトは検出できない。「再読み込み」ボタンか、タブに戻ったときの再取得で反映する
+- 監視はブラウザで開いている PR のリポジトリと作業ツリーだけに張る。アクティブな PR すべてに張ると、PR が増えるほど監視が増えるため。どのブラウザからも開かれなくなったら外す
+- Head をチェックアウトしている作業ツリーが変わったら（`git switch` で別の worktree に移したなど）、監視先を張り替える
+- 最初の変更から0.5秒待ち、その間の変更をまとめて1回だけ判定する。保存やビルドで続けて起きる変更を1回の通知にするため
+- `index`、`objects/` などは見ない。lr 自身が実行する git コマンドもここに書き込むので、見ると通知が止まらなくなる
 - UI は再取得した一覧が前回と同じなら、一覧と範囲セレクターを作り直さない。開いているメニューとスクロール位置を保つため。差分も内容が同じなら再描画しない
 - 再取得中に次の通知が来たら、終わってからもう1回だけ再取得する
 - 「再読み込み」ボタンは残す。監視できない場合の手段として使う
@@ -233,7 +338,6 @@ GitHub / Azure DevOps の PR と同じく、Base のブランチとの**merge-ba
 - 左右どちらかの列で、行番号をクリックで1行、Shift+クリックで範囲を選ぶ。行番号の上をドラッグしても選べる。範囲は1つの列の中に限る
 - 選ぶとコメント欄が開く。左の列なら `old`、右の列なら `new` として記録する
 - スレッドは、コメントした列の対象行の下に表示する
-- コメントとやり取りは Markdown のうち、段落、箇条書き、太字、インラインコード、コードブロックだけを表示に反映する
 - 解決済みのスレッドは差分の中に表示しない。対象行の行番号の横に `✓` マーカーを出し、クリックでその場に展開する（「隠す」で戻す）。ファイルヘッダーの「解決済み n 件を表示」で全件を出し入れできる
 
 ### ステータス
@@ -245,22 +349,47 @@ GitHub / Azure DevOps の PR と同じく、Base のブランチとの**merge-ba
 
 ### Claude の待機状態
 
-- UI 右上に「Claude 待機中」「Claude 未接続」を表示する。`lr wait` の接続状況をそのまま映す
+- PR 詳細では、その PR のリポジトリを待ち受けている `lr wait` があれば「Claude 待機中」、なければ「Claude 未接続」と出す
+- PR 一覧では、`lr wait` が1つでも接続していれば「Claude 待機中」と出す
 
 ## 6. データ
 
 ### 保存先
 
-`%LOCALAPPDATA%\LocalReview\instances\<key>\` に置く。`<key>` は作業ツリーのルート（`git rev-parse --show-toplevel` の結果）のフルパスを正規化（大文字化、末尾の区切り文字を除去）した文字列の SHA-256 の先頭16桁。
+`%LOCALAPPDATA%\LocalReview\` に置く。
 
-| ファイル | 内容 |
-|---|---|
-| `instance.json` | 実行中サーバーの PID、ポート、トークン、作業ツリーのルート |
-| `review.json` | ブランチごとの範囲セレクターの選択、ファイルのステータス |
-| `threads.json` | スレッドとメッセージ |
+```
+%LOCALAPPDATA%\LocalReview\
+  instance.json                       実行中サーバーの PID、ポート、トークン
+  server.lock                         1インスタンスの保証（第7節）
+  server.log
+  sequence.json                       PR ID とスレッド ID の採番
+  repositories\<repositoryKey>\
+    repository.json                   共通フォルダーのパス、最後に起票した作業ツリーのルート
+    pulls\<PR ID>\
+      pull.json                       PR、Head の記録、範囲の選択
+      threads.json                    スレッドとメッセージ
+      review.json                     ファイルのステータス
+```
 
+- `<repositoryKey>` は、リポジトリの共通フォルダー（`git rev-parse --path-format=absolute --git-common-dir` の結果）のフルパスを正規化（大文字化、末尾の区切り文字を除去）した文字列の SHA-256 の先頭16桁
+- サーバーは起動時にすべて読み込み、メモリーに持つ。PR ID やスレッド ID からリポジトリを引くため
 - 作業ツリーの外に置くことで、Claude Code が作業中にたまたまステータスを読むことを避ける
 - 書き込むのはサーバーだけ。一時ファイルに書いてから置き換えることで、途中でクラッシュしてもファイルが壊れないようにする
+- 作業ツリー単位だった以前の形式（`instances\`）は引き継がない。サーバーは読まず、`install.ps1` が削除する
+
+### PR
+
+```
+Pull       { id, repositoryKey, title, body, base, head, state (active | archived), createdAt, updatedAt,
+             stateChanges[], headRecords[], rangeSelection }
+StateChange { state, changedBy (human | agent), changedAt, deliveredToAgent }
+HeadRecord  { sha, mergeBase, recordedAt }
+```
+
+- `base` と `head` はブランチ名で持つ。PR はブランチを追いかけるので、Claude Code がコミットを足せば差分も進む
+- `stateChanges` は状態の変化の履歴。ユーザーによる変化のうち `deliveredToAgent` が立っていないものを `lr wait` で配信する
+- `updatedAt` は Title、Description、Base の書き換え、Head の記録の追加、スレッドへの書き込みで更新する。一覧の並び順に使う
 
 ### ステータス
 
@@ -268,18 +397,18 @@ GitHub / Azure DevOps の PR と同じく、Base のブランチとの**merge-ba
 ReviewMark { path, contentId, status, updatedAt }
 ```
 
-- ステータスは「パスと内容の組」に付ける。`contentId` は new 側の内容の ID
+- ステータスは PR ごとに、「パスと内容の組」に付ける。`contentId` は変更後の内容の ID
   - 通常は git の blob の SHA（`git hash-object` と同じ値）。コミット同士の比較では `git diff --raw` の値、作業ツリーとの比較では `git hash-object --stdin-paths` で算出する
   - 削除は `deleted:` + 削除前の blob の SHA、submodule は `commit:` + コミットの SHA
 - 表示のたびに、パスと現在の `contentId` が一致する記録を探す。なければ `Unreviewed`。内容が変わると自動で `Unreviewed` になる
-- 範囲を切り替えて以前の内容に戻れば、そのときのステータスも戻る。base 側を変えただけでは中身は変わらないのでステータスは変わらない
+- 範囲を切り替えて以前の内容に戻れば、そのときのステータスも戻る。変更前を変えただけでは変更後の中身は変わらないのでステータスは変わらない
 - `Unreviewed` に戻すと記録を消す。1つのパスにつき記録は新しい順に20件まで残す
-- UI 向けのエンドポイント（`/api/ui/changes`、`/api/ui/status`）だけで扱い、Claude 向けのエンドポイント（`/api/agent/*`）には出さない
+- UI 向けのエンドポイント（`/api/ui/*`）だけで扱い、Claude 向けのエンドポイント（`/api/agent/*`）には出さない
 
 ### スレッド
 
 ```
-Thread  { id, path, side, startLine, endLine, codeSnapshot, resolved, reopenPending, createdAt, messages[] }
+Thread  { id, pullId, path, side, startLine, endLine, codeSnapshot, resolved, reopenPending, createdAt, messages[] }
 Message { id, author (human | agent), body, createdAt, deliveredToAgent }
 ```
 
@@ -288,6 +417,7 @@ Message { id, author (human | agent), body, createdAt, deliveredToAgent }
   - `codeSnapshot` と同じ並びの行が現在のファイルにちょうど1か所あれば、その位置に付け直して表示する（行の追加・削除でずれた場合）。スレッドには「移動: 元 n 行目」と添え、Claude には今の位置を `range` で渡し `outdated: false` とする
   - 見つからなければ、ファイルヘッダーの下に「古いコードへのコメント」としてまとめて表示する
 - 「Claude の返事待ち」の判定は「未解決で、最後のメッセージが `human`」
+- Claude に渡すときの outdated の判定は、PR のデフォルトの範囲（分岐点 → 最新）で行う。UI で選んでいる範囲には左右されない
 
 ## 7. サーバー
 
@@ -297,24 +427,33 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 
 | エンドポイント | 用途 |
 |---|---|
-| `GET /api/ui/session` | 作業ツリーの名前とルート |
-| `GET /api/ui/base-candidates` | Base の候補（近い順） |
-| `GET /api/ui/range` | 現在のブランチの範囲（Compare、Base、merge-base、コミット列、選択、差分を取る SHA） |
-| `PUT /api/ui/range` | 範囲を変更して保存 |
-| `POST /api/ui/range/reset` | 範囲をデフォルトに戻す |
-| `GET /api/ui/changes` | 現在の範囲のファイル一覧（変更種別、追加・削除行数、ステータス、スレッド数） |
-| `GET /api/ui/file?path` | 現在の範囲の1ファイル分のサイドバイサイド差分。一覧にないパスは拒否する |
-| `POST /api/ui/shutdown` | UI の「終了」ボタン用 |
-| `PUT /api/ui/status` | ステータスを変更 |
-| `POST /api/ui/threads` | スレッドを作成 |
+| `GET /api/ui/pulls?state` | PR 一覧（リポジトリごと） |
+| `GET /api/ui/pulls/{id}` | PR の詳細（Title、Description、Base、Head、状態、リポジトリ） |
+| `POST /api/ui/pulls/{id}/archive` / `unarchive` | アーカイブ / 戻す |
+| `GET /api/ui/pulls/{id}/range` | 範囲（Base、merge-base、コミット列、以前の Head、選択、差分を取る SHA） |
+| `PUT /api/ui/pulls/{id}/range` | 範囲を変更して保存 |
+| `POST /api/ui/pulls/{id}/range/reset` | 範囲をデフォルトに戻す |
+| `GET /api/ui/pulls/{id}/changes` | 現在の範囲のファイル一覧（変更種別、追加・削除行数、ステータス、スレッド数） |
+| `GET /api/ui/pulls/{id}/file?path` | 現在の範囲の1ファイル分のサイドバイサイド差分。一覧にないパスは拒否する |
+| `PUT /api/ui/pulls/{id}/status` | ステータスを変更 |
+| `POST /api/ui/pulls/{id}/threads` | スレッドを作成 |
 | `POST /api/ui/threads/{id}/messages` | ユーザーの返信 |
 | `POST /api/ui/threads/{id}/resolve` / `reopen` | 解決 / 再開 |
-| `GET /api/ui/events` | SSE。スレッドの更新、Claude の待機状態、作業ツリーの変化 |
-| `GET /api/agent/status` | `lr status` 用 |
-| `GET /api/agent/threads?open` | `lr threads` 用 |
-| `GET /api/agent/wait` | `lr wait` 用の long-poll |
+| `GET /api/ui/events?pull` | SSE。PR の更新、スレッドの更新、Claude の待機状態、差分の変化。`pull` を指定すると、その PR の差分の監視を張る |
+| `POST /api/ui/shutdown` | UI の「終了」ボタン用 |
+| `GET /api/agent/status?repo` | `lr status` 用 |
+| `POST /api/agent/pulls` | `lr pr create` 用 |
+| `PATCH /api/agent/pulls/{id}` | `lr pr edit` 用 |
+| `GET /api/agent/pulls?repo&state` | `lr pr list` 用 |
+| `GET /api/agent/pulls/{id}` | `lr pr show` 用 |
+| `POST /api/agent/pulls/{id}/unarchive` | `lr pr unarchive` 用 |
+| `GET /api/agent/threads?repo&pull&open` | `lr threads` 用 |
+| `GET /api/agent/wait?repo` | `lr wait` 用の long-poll。`repo` は複数指定できる |
 | `POST /api/agent/threads/{id}/reply` | `lr reply` 用。レスポンスに `lr wait` の待機有無を含める |
 | `POST /api/agent/shutdown` | `lr stop` 用 |
+
+- アーカイブ済みの PR への変更（スレッドの作成、返信、解決、ステータス、`PATCH`）は拒否する
+- `repo` には lr コマンドがカレントフォルダーから求めたパスを渡す。サーバーはそのパスで `git rev-parse --git-common-dir` を実行し直し、リポジトリを特定する
 
 ### localhost の保護
 
@@ -334,6 +473,7 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
   3. レスポンスがなければ `lr serve` を ShellExecute（非表示ウィンドウ）で起動し、`instance.json` が更新されてレスポンスが返るまで待ってからブラウザを開く。ShellExecute は標準入出力のハンドルを引き継がないので、Claude Code の Bash はサーバーの終了を待たずに戻れる
   4. サーバーが 0 以外の終了コードでクラッシュしたら、待たずに失敗を報告する。原因は `server.log` に書かれる
 - 2つの `lr open` が同時に走っても、ロックを取れるのは1つだけ。もう一方のサーバーはすぐ終了し、`lr open` は勝った側に接続する
+- `lr pr create` もサーバーが止まっていれば `lr open` と同じ手順で起動する（ブラウザは開かない）。起票の直後に `lr open` しなくても PR が失われないようにするため
 
 ### サーバーの終了
 
@@ -350,11 +490,12 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 
 ### git の呼び出し
 
-- 作業ツリーのルートは `git rev-parse --show-toplevel` で算出する。上位フォルダーへの探索は自前で書かず、git に任せる。git は他のユーザーが所有するリポジトリを拒否する（`safe.directory`）ので、その保護をそのまま受けられる
+- リポジトリの共通フォルダーは `git rev-parse --path-format=absolute --git-common-dir` で算出する。上位フォルダーへの探索は自前で書かず、git に任せる。git は他のユーザーが所有するリポジトリを拒否する（`safe.directory`）ので、その保護をそのまま受けられる
 - git リポジトリの外で実行した場合は、その旨を出して終了コード 2 で終わる
-- サブフォルダーで起動しても、差分は作業ツリー全体を表示する
-- submodule の中で起動した場合は、submodule 自身の作業ツリーが対象になる
-- すべて `git -C <作業ツリーのルート> -c core.quotepath=false -c core.longpaths=true -c core.fsmonitor=false ...` の形で呼ぶ
+- submodule の中で実行した場合は、submodule 自身がリポジトリになる
+- コミット同士の操作（merge-base、コミット列、コミット同士の差分）は、共通フォルダーに対して `git --git-dir=<共通フォルダー> ...` で呼ぶ。作業ツリーがなくても動く
+- Head をチェックアウトしている作業ツリーは `git worktree list --porcelain` で求める。作業中の変更を含む操作は `git -C <その作業ツリーのルート> ...` で呼ぶ
+- どちらも `-c core.quotepath=false -c core.longpaths=true -c core.fsmonitor=false` を付ける
   - `core.quotepath=false`：日本語などのファイル名をエスケープせずにそのまま出す。改行や `"` を含むパスは引き続きエスケープされるので、パーサーで元に戻す
   - `core.longpaths=true`：260文字を超えるパスを扱えるようにする（Git for Windows の設定）。`core.fsmonitor` はリポジトリの設定から任意のプログラムを起動できるため、このツールからは無効にする
 - 差分は `--no-color --no-ext-diff --no-textconv` を付ける。リポジトリの設定による外部プログラムの実行と、表示の加工を避ける
@@ -366,10 +507,13 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 
 リポジトリの `claude/skills/local-review/SKILL.md` に置き、`scripts/install.ps1` が `~/.claude/skills/` にコピーする（第10節「配布」）。主な内容は次のとおり。
 
-- 「レビューしよう」などで起動する
+- 「レビューしよう」「PR 出して」などで起動する
 - 第3節の手順 2 の順に実行する
-- `lr wait` は Bash のバックグラウンド実行で起動する。終了したら出力を読んで返信し、もう一度起動する
+- コードを直したら、Description が実態とずれていないか見直し、ずれていれば `lr pr edit` で直す
+- `lr wait` は Bash のバックグラウンド実行で起動する。add-dir で複数のリポジトリを扱っているときは、PR を起票したリポジトリをすべて `--repo` で指定する。終了したら出力を読んで返信し、もう一度起動する
 - `lr wait` が終了コード 2 で終わったら `lr open` を実行してからやり直す
+- `pull.archived` を受け取ったら、その PR は閉じたものとして扱い、そのスレッドには返信しない。待ち受けているリポジトリにアクティブな PR が残っていなければ、`lr wait` を再起動しない
+- アーカイブ済みの PR のブランチで作業を再開するときは、新しく起票せず `lr pr unarchive` で戻す
 - ターミナルでスレッドについて話した結論も、`lr reply` で同じスレッドに書く
 - `%LOCALAPPDATA%\LocalReview` の中は読まない
 
@@ -379,7 +523,7 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 |---|---|
 | UI の表示 | `lr wait` が接続していないと「Claude 未接続」と出る |
 | `lr reply` の出力 | 待機中の `lr wait` がなければ、再起動を促す1行を出す |
-| メッセージは失われない | 次の `lr wait` が未配信の分をすぐに返す |
+| イベントは失われない | 次の `lr wait` が未配信の分をすぐに返す |
 | Stop hook（必要になったら） | Claude Code がターンを終える前に `lr status` を確認し、未待機なら終了を止める |
 
 ## 9. 依存
@@ -399,7 +543,7 @@ csharp-project-scaffold の `cli` 種別を土台にする。TFM は `net10.0`�
 ```
 src/LocalReview.Cli/                    lr.exe。コマンド解析、HTTP サーバー、UI ファイル（埋め込み）
 src/LocalReview.Applications/           ユースケースと、Infrastructure へのインターフェース
-src/LocalReview.Models/                 範囲、差分、ステータス、スレッドの型とルール
+src/LocalReview.Models/                 PR、範囲、差分、ステータス、スレッドの型とルール
 src/LocalReview.Infrastructure.Git/     git コマンドの呼び出し、差分の解析
 src/LocalReview.Infrastructure.IO/      ステートファイルの読み書き、インスタンス管理（ロックファイル、instance.json）
 tests/LocalReview.Models.Tests/
@@ -420,13 +564,13 @@ scripts/install.ps1                     ソースからのインストールと�
 
 ### 配布
 
-チームと知人に、リポジトリそのものを配る。受け取る人は git と .NET 10 SDK を持っている前提にする。
+リポジトリを clone し、ソースからインストールする。git と .NET 10 SDK が要る。
 
 1. リポジトリを `git clone` する
 2. `scripts/install.ps1` を実行する。checkout しているソースを `dotnet publish` でインストール先（既定は `%LOCALAPPDATA%\Programs\LocalReview`、`-InstallDirectory` で変えられる）に発行し、ユーザーの PATH に追加する。同じソースのスキルを `~/.claude/skills/local-review` にコピーする
 3. 更新は `git pull` してから `install.ps1` を再実行する
 
-- 発行はフレームワーク依存にする（`-p:PublishAot=false`）。Native AOT は MSVC のリンカー（Visual Studio の「C++ によるデスクトップ開発」）を求めるため。受け取る人は .NET SDK を持っているので、ランタイムなしで動く利点は効かない
+- 発行はフレームワーク依存にする（`-p:PublishAot=false`）。Native AOT は MSVC のリンカー（Visual Studio の「C++ によるデスクトップ開発」）を求めるため。インストールに .NET SDK を使うので、ランタイムなしで動く利点は効かない
 - lr.exe とスキルは同じコミットから入るので、バージョンがずれない
 - 起動中の lr.exe は上書きできないので、`install.ps1` は起動中なら `lr stop` を促して止まる
 - lr はローカル（127.0.0.1）でしかリッスンしないので、配布の経路に検証の仕組みは足さない。ConsoleAppFramework は `[5.8.1]` でバージョンを固定し、上げるときに判断する
@@ -434,12 +578,17 @@ scripts/install.ps1                     ソースからのインストールと�
 
 ## 11. 実装の順番
 
+段階 1〜4 は作業ツリー単位の設計で実装済み。段階 5 から PR 方式に移す。
+
 | 段階 | 内容 | 完了条件 |
 |---|---|---|
-| 1 | ソリューション作成、インスタンス管理、`lr open` / `lr stop`、差分一覧と表示、範囲セレクター | 差分をブラウザで見られる |
-| 2 | ステータスと、変更時の `Unreviewed` への戻し | ステータスを付けて管理できる |
-| 3 | スレッドの UI、Claude 向け API、`lr threads` / `lr wait` / `lr reply`、Skill | Claude Code とやり取りできる |
-| 4 | outdated の表示、前後行の展開 | 日常的に使える |
+| 1 | ソリューション作成、インスタンス管理、`lr open` / `lr stop`、差分一覧と表示、範囲セレクター | 完了 |
+| 2 | ステータスと、変更時の `Unreviewed` への戻し | 完了 |
+| 3 | スレッドの UI、Claude 向け API、`lr threads` / `lr wait` / `lr reply`、Skill | 完了 |
+| 4 | outdated の表示、前後行の展開 | 完了 |
+| 5 | ユーザー単位のサーバーと保存先、PR のデータ、`lr pr create` / `edit` / `list` / `show`、PR 一覧、PR 詳細（概要タブと、既存の差分表示をファイルタブに移したもの）。範囲は「分岐点 → 最新」で固定 | Claude Code が起票した PR を、`main` にいてもレビューできる |
+| 6 | スレッドとステータスを PR 単位に移す、`lr wait` のリポジトリ指定、アーカイブと戻す、`pull.*` イベント、Skill の更新 | 起票からアーカイブまで、Claude Code とやり取りしながら回せる |
+| 7 | 範囲セレクター（コミット単位の更新）、Head の記録と以前の Head | コメントへの対応を1コミットずつ、rebase の前後も追える |
 
 ### 試作で検証すること
 
@@ -448,6 +597,7 @@ scripts/install.ps1                     ソースからのインストールと�
 | Claude Code のバックグラウンド実行で `lr wait` が期限なしで待てる | 確認済み（段階 3、短時間）。Bash のバックグラウンド実行で待機し、コメントが来ると出力して終了、Claude Code に通知が届いた。長時間（数十分以上）の待機は実運用で検証する。だめなら `lr wait --timeout` を追加する |
 | Claude Code の Bash から起動したサーバーが、コマンド終了後も生き残る | 確認済み（段階 1）。ShellExecute での起動で、Bash はすぐ戻り、サーバーは残る |
 | Native AOT で minimal API と埋め込みファイル配信が動く | 確認済み（段階 1）。`lr.exe` 約15MB、`lr open` からサーバーレスポンスまで約0.26秒、メモリ約27MB |
+| `git --git-dir=<共通フォルダー>` で、作業ツリーなしにコミット同士の差分とコミット列を取れる | 段階 5 で確認する。だめなら Head をチェックアウトしている作業ツリー（なければ最後に起票した作業ツリー）で `git -C` する |
 
 ### 開発メモ
 
@@ -455,7 +605,7 @@ scripts/install.ps1                     ソースからのインストールと�
 - `bin\Debug` の `lr.exe` でサーバーを起動したままだとビルドで上書きできない。`lr stop` してからビルドする
 - Windows の git は1回起動するのに約50ms かかる。速さは git の呼び出し回数でほぼ決まるので、次のようにして減らしている
   - 互いに依存しない呼び出しは並列にする（HEAD とデフォルトブランチ、`diff --raw` と `diff --numstat` と `ls-files` など）
-  - merge-base とコミット列は「HEAD のコミット＋Base の先頭のコミット」の組ごとにキャッシュする。コミットは書き換わらないので組が同じなら結果も同じ
+  - merge-base とコミット列は「Head のコミット＋Base の先頭のコミット」の組ごとにキャッシュする。コミットは書き換わらないので組が同じなら結果も同じ
   - ファイルを開くときは、10秒以内に取得した変更の一覧を再利用する（差分そのものは毎回 git から取得する）
   - 目安（Debug ビルド、サンプルリポジトリ）：ファイルを開く 0.03秒、一覧 0.12秒、ステータス変更 0.14秒
 
@@ -464,4 +614,7 @@ scripts/install.ps1                     ソースからのインストールと�
 | # | 課題 | 内容 |
 |---|---|---|
 | T2 | バイナリの変更を「差分あり」として示す | 差分の中身は表示しない。変更があることを一覧と差分ビューではっきり示す（今は一覧に「バイナリ」、差分ビューに「差分は表示しません」と出るだけ）。サイズの変化（例: 12KB → 15KB）を添えるかは実装時に決める |
-| T3 | Base と Compare が同じブランチのときの範囲 | デフォルトブランチ（`main`）の上でレビューすると、Base と Compare がどちらも `main` になる。同じコミットの merge-base はそのコミット自身なので、コミット列が 0 件になり、変更前に過去のコミットを選べない（「作業中の変更」だけになる）。`main` だけを特別扱いするか、Base と Compare が同じとき全般の扱いを決めるかは未定 |
+| T4 | PR 全体へのコメント | 行に紐付かない、PR 全体や Description へのコメント（Azure DevOps の「概要」タブのコメント）を作るか。作るなら `lr wait` で Claude Code に届けるイベントが増える |
+| T5 | 以前の Head を gc から守るか | 今は reflog に任せ、gc されたら選べなくする。守るなら `refs/local-review/` のような独自の ref をリポジトリに作ることになるが、ユーザーのリポジトリに書き込むことになる |
+
+T3（Base と Compare が同じブランチのときの範囲）は、PR 方式で Head を明示するようにしたので解消した。
