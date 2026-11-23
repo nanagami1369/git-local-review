@@ -147,7 +147,7 @@ public sealed class RangeServiceTests {
             "p-1", RepositoryKey.FromCommonDirectory(SampleRepository.CommonDirectory), SampleRepository.CommonDirectory, SampleRepository.WorkTreeRoot,
             "タイトル", "", baseBranch, "my-branch", PullState.Active, FixedTimeProvider.Now, FixedTimeProvider.Now, selection);
         var store = new MemoryBookStore<PullBook>(new PullBook(1, [pull]));
-        var pullService = new PullService(store, repository, repository, new RecordingNotifier(), new FixedTimeProvider());
+        var pullService = TestServices.CreatePullService(store, repository, new RecordingNotifier());
         var service = new RangeService(repository, repository, pullService);
         return (service, repository, pull, store);
     }

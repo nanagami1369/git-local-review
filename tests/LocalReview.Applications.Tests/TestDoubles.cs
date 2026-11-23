@@ -21,7 +21,7 @@ internal sealed class MemoryBookStore<TBook>(TBook book) : IBookStore<TBook> {
 internal sealed class RecordingNotifier : IReviewNotifier {
     public List<string> ChangedPulls { get; } = [];
 
-    public List<bool> WaitingChanges { get; } = [];
+    public List<IReadOnlyList<string>> WaitingChanges { get; } = [];
 
     public void PullChanged(string pullId) {
         ChangedPulls.Add(pullId);
@@ -30,8 +30,8 @@ internal sealed class RecordingNotifier : IReviewNotifier {
     public void ThreadsChanged(string pullId, string path) {
     }
 
-    public void AgentWaitingChanged(bool isWaiting) {
-        WaitingChanges.Add(isWaiting);
+    public void AgentWaitingChanged(IReadOnlyList<string> repositoryKeys) {
+        WaitingChanges.Add(repositoryKeys);
     }
 
     public void DiffChanged(string pullId) {
@@ -128,5 +128,14 @@ internal sealed class FixedTimeProvider : TimeProvider {
 
     public override DateTimeOffset GetUtcNow() {
         return Now;
+    }
+}
+
+/// <summary>テストで使うサービスの組み立て。</summary>
+internal static class TestServices {
+    /// <summary>メモリー上のストアで PR サービスを作る。</summary>
+    public static PullService CreatePullService(MemoryBookStore<PullBook> store, SampleRepository repository, RecordingNotifier notifier) {
+        var inbox = new AgentInbox(new MemoryBookStore<ThreadBook>(ThreadBook.Empty), store, notifier, new FixedTimeProvider());
+        return new PullService(store, repository, repository, inbox, notifier, new FixedTimeProvider());
     }
 }

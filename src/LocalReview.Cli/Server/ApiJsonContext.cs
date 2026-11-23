@@ -11,8 +11,8 @@ namespace LocalReview.Cli.Server;
 public sealed record ErrorResponse(string Message, string? PullId = null);
 
 /// <summary>UI の初期表示に使う情報。</summary>
-/// <param name="AgentWaiting">lr wait が待機中なら <see langword="true"/>。</param>
-public sealed record SessionResponse(bool AgentWaiting);
+/// <param name="WaitingRepositories">lr wait が待ち受けているリポジトリのキー。</param>
+public sealed record SessionResponse(IReadOnlyList<string> WaitingRepositories);
 
 /// <summary>UI の PR 一覧の1件。</summary>
 /// <param name="Id">PR の ID。</param>
@@ -50,6 +50,7 @@ public sealed record PullListResponse(IReadOnlyList<PullSummary> Pulls);
 /// <param name="Base">Base のブランチ名。</param>
 /// <param name="Head">Head のブランチ名。</param>
 /// <param name="State">状態。</param>
+/// <param name="RepositoryKey">リポジトリを識別するキー。lr wait がこの PR のリポジトリを待ち受けているかの判定に使う。</param>
 /// <param name="Repository">リポジトリの作業ツリーのルート（最後に起票した作業ツリー）。</param>
 /// <param name="CreatedAt">起票日時。</param>
 /// <param name="UpdatedAt">最後に更新した日時。</param>
@@ -61,6 +62,7 @@ public sealed record PullDetailResponse(
     string Base,
     string Head,
     PullState State,
+    string RepositoryKey,
     string Repository,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
@@ -85,7 +87,7 @@ public sealed record MessageRequest(string Body);
 
 /// <summary>サーバーの状態。lr status 用。</summary>
 /// <param name="ProcessId">サーバーのプロセス ID。</param>
-/// <param name="AgentWaiting">lr wait が待機中なら <see langword="true"/>。</param>
+/// <param name="AgentWaiting">lr wait が待機中なら <see langword="true"/>。リポジトリを問い合わせたときは、そのリポジトリを待ち受けているか。</param>
 /// <param name="Repository">問い合わせたフォルダーを含むリポジトリの作業ツリーのルート。指定しなかった、またはリポジトリの外なら <see langword="null"/>。</param>
 /// <param name="ActivePulls">そのリポジトリのアクティブな PR の数。</param>
 /// <param name="AwaitingThreads">そのリポジトリのアクティブな PR で、Claude の返事を待っているスレッドの数。</param>
@@ -135,8 +137,8 @@ public sealed record PullChangedEvent(string PullId);
 public sealed record ThreadsChangedEvent(string PullId, string Path);
 
 /// <summary>lr wait の待機状態を UI に通知するイベント。</summary>
-/// <param name="Waiting">待機中なら <see langword="true"/>。</param>
-public sealed record AgentStateEvent(bool Waiting);
+/// <param name="WaitingRepositories">lr wait が待ち受けているリポジトリのキー。</param>
+public sealed record AgentStateEvent(IReadOnlyList<string> WaitingRepositories);
 
 /// <summary>API の JSON シリアライズ情報。Native AOT のためにソース生成する。</summary>
 [JsonSourceGenerationOptions(
@@ -168,6 +170,7 @@ public sealed record AgentStateEvent(bool Waiting);
 [JsonSerializable(typeof(AgentPull))]
 [JsonSerializable(typeof(AgentPullsResponse))]
 [JsonSerializable(typeof(AgentPullCreated))]
+[JsonSerializable(typeof(PullRequest))]
 public sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <summary>lr コマンドが出力する JSON のシリアライズ情報。Claude が読みやすいようインデントし、日本語をエスケープしない。</summary>

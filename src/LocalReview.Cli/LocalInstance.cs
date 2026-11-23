@@ -212,6 +212,14 @@ public sealed class InstanceClient : IDisposable {
         return SendAsync(HttpMethod.Get, $"/api/agent/pulls{query}", null, RequestTimeout, cancellationToken);
     }
 
+    /// <summary>PR をアーカイブから戻す。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>サーバーのレスポンス。</returns>
+    public Task<ServerReply> UnarchivePullAsync(string pullId, CancellationToken cancellationToken) {
+        return SendAsync(HttpMethod.Post, $"/api/agent/pulls/{Uri.EscapeDataString(pullId)}/unarchive", null, RequestTimeout, cancellationToken);
+    }
+
     /// <summary>PR を取得する。</summary>
     /// <param name="pullId">PR の ID。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
@@ -220,11 +228,13 @@ public sealed class InstanceClient : IDisposable {
         return SendAsync(HttpMethod.Get, $"/api/agent/pulls/{Uri.EscapeDataString(pullId)}", null, RequestTimeout, cancellationToken);
     }
 
-    /// <summary>Claude にユーザーの未配信メッセージが来るまで待つ。期限は設けない。</summary>
+    /// <summary>リポジトリの集合で、Claude に未配信のイベントが来るまで待つ。期限は設けない。</summary>
+    /// <param name="directories">待ち受けるリポジトリの中のフォルダー。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>サーバーのレスポンス。</returns>
-    public Task<ServerReply> WaitAsync(CancellationToken cancellationToken) {
-        return SendAsync(HttpMethod.Get, "/api/agent/wait", null, Timeout.InfiniteTimeSpan, cancellationToken);
+    public Task<ServerReply> WaitAsync(IEnumerable<string> directories, CancellationToken cancellationToken) {
+        var query = string.Join('&', directories.Select(directory => $"repo={Uri.EscapeDataString(directory)}"));
+        return SendAsync(HttpMethod.Get, $"/api/agent/wait?{query}", null, Timeout.InfiniteTimeSpan, cancellationToken);
     }
 
     /// <summary>スレッドに Claude として返信する。</summary>

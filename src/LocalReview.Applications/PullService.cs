@@ -20,10 +20,16 @@ public sealed record EditPullRequest(string? Title, string? Body, string? Base);
 /// <param name="store">PR のストア。</param>
 /// <param name="locator">リポジトリの探索。</param>
 /// <param name="gitFactory">git の操作を作るファクトリー。</param>
+/// <param name="inbox">Claude へのイベント配信。</param>
 /// <param name="notifier">UI への通知。</param>
 /// <param name="timeProvider">TimeProvider。</param>
 public sealed class PullService(
-    IBookStore<PullBook> store, IRepositoryLocator locator, IGitRepositoryFactory gitFactory, IReviewNotifier notifier, TimeProvider timeProvider) {
+    IBookStore<PullBook> store,
+    IRepositoryLocator locator,
+    IGitRepositoryFactory gitFactory,
+    AgentInbox inbox,
+    IReviewNotifier notifier,
+    TimeProvider timeProvider) {
     /// <summary>タイトルの上限の文字数。</summary>
     public const int MaxTitleLength = 200;
 
@@ -38,6 +44,9 @@ public sealed class PullService(
 
     /// <summary>git の操作を作るファクトリー。</summary>
     private readonly IGitRepositoryFactory _gitFactory = gitFactory;
+
+    /// <summary>Claude へのイベント配信。</summary>
+    private readonly AgentInbox _inbox = inbox;
 
     /// <summary>UI への通知。</summary>
     private readonly IReviewNotifier _notifier = notifier;
@@ -123,6 +132,49 @@ public sealed class PullService(
         }, cancellationToken);
         _notifier.PullChanged(pullId);
         return updated;
+    }
+
+    /// <summary>ユーザーが PR をアーカイブする。アーカイブは Claude に配信する。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>アーカイブした後の PR。</returns>
+    /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
+    public Task<PullRequest> ArchiveAsync(string pullId, CancellationToken cancellationToken) {
+        return ChangeStateAsync(pullId, PullState.Archived, MessageAuthor.Human, cancellationToken);
+    }
+
+    /// <summary>PR をアーカイブから戻す。ユーザーが戻したときは Claude に配信する。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="changedBy">戻す人。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>戻した後の PR。</returns>
+    /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
+    /// <exception cref="DuplicatePullException">同じ Head のアクティブな PR がすでにあるとき。</exception>
+    public Task<PullRequest> UnarchiveAsync(string pullId, MessageAuthor changedBy, CancellationToken cancellationToken) {
+        return ChangeStateAsync(pullId, PullState.Active, changedBy, cancellationToken);
+    }
+
+    /// <summary>PR の状態を変える。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="state">変えた後の状態。</param>
+    /// <param name="changedBy">変える人。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>変えた後の PR。</returns>
+    /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
+    /// <exception cref="DuplicatePullException">同じ Head のアクティブな PR がすでにあるとき。</exception>
+    private async Task<PullRequest> ChangeStateAsync(string pullId, PullState state, MessageAuthor changedBy, CancellationToken cancellationToken) {
+        var now = _timeProvider.GetUtcNow();
+        var result = await _store.UpdateAsync(
+            book => book.ChangeState(pullId, state, changedBy, now) ?? throw new PullNotFoundException(pullId),
+            cancellationToken);
+        if (result.Duplicate is { } duplicate) {
+            throw new DuplicatePullException(duplicate);
+        }
+        _notifier.PullChanged(pullId);
+        if (changedBy == MessageAuthor.Human) {
+            _inbox.NotifyArrival();
+        }
+        return result.Pull!;
     }
 
     /// <summary>PR を取得する。</summary>

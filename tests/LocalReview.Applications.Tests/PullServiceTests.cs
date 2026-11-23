@@ -103,6 +103,30 @@ public sealed class PullServiceTests {
         await Assert.ThrowsAsync<PullNotFoundException>(() => service.GetAsync("p-9", Token));
     }
 
+    [Fact]
+    public async Task アーカイブしたPRは戻せる() {
+        var (service, _, _, notifier) = Create();
+        var created = (await service.CreateAsync(Request(), Token)).Pull!;
+
+        var archived = await service.ArchiveAsync(created.Id, Token);
+        var restored = await service.UnarchiveAsync(created.Id, MessageAuthor.Agent, Token);
+
+        Assert.Equal(PullState.Archived, archived.State);
+        Assert.Equal(PullState.Active, restored.State);
+        Assert.Equal([created.Id, created.Id, created.Id], notifier.ChangedPulls);
+    }
+
+    [Fact]
+    public async Task 同じHeadのアクティブなPRがあれば戻すときにエラーにする() {
+        var (service, _, _, _) = Create();
+        var first = (await service.CreateAsync(Request(), Token)).Pull!;
+        await service.ArchiveAsync(first.Id, Token);
+        var second = (await service.CreateAsync(Request(), Token)).Pull!;
+
+        var exception = await Assert.ThrowsAsync<DuplicatePullException>(() => service.UnarchiveAsync(first.Id, MessageAuthor.Agent, Token));
+        Assert.Equal(second.Id, exception.ExistingPullId);
+    }
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     private static CreatePullRequest Request(string baseBranch = "main", string? head = "my-branch", string title = "修正する", string? body = null) {
@@ -113,6 +137,6 @@ public sealed class PullServiceTests {
         var repository = new SampleRepository();
         var store = new MemoryBookStore<PullBook>(PullBook.Empty);
         var notifier = new RecordingNotifier();
-        return (new PullService(store, repository, repository, notifier, new FixedTimeProvider()), repository, store, notifier);
+        return (TestServices.CreatePullService(store, repository, notifier), repository, store, notifier);
     }
 }

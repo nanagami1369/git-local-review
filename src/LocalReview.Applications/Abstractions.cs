@@ -197,8 +197,8 @@ public interface IReviewNotifier {
     void ThreadsChanged(string pullId, string path);
 
     /// <summary>lr wait の待機状態が変わったことを通知する。</summary>
-    /// <param name="isWaiting">待機中なら <see langword="true"/>。</param>
-    void AgentWaitingChanged(bool isWaiting);
+    /// <param name="repositoryKeys">lr wait が待ち受けているリポジトリのキー。待ち受けている lr wait がなければ空。</param>
+    void AgentWaitingChanged(IReadOnlyList<string> repositoryKeys);
 
     /// <summary>作業ツリーやブランチが変わり、PR の差分が変わった可能性があることを通知する。</summary>
     /// <param name="pullId">差分が変わった可能性のある PR の ID。</param>
@@ -224,4 +224,12 @@ public sealed class PullNotFoundException(string pullId) : ReviewException($"PR 
 public sealed class PullArchivedException(string pullId) : ReviewException($"PR {pullId} はアーカイブ済みのため変更できません。") {
     /// <summary>PR の ID。</summary>
     public string PullId { get; } = pullId;
+}
+
+/// <summary>同じ Head のアクティブな PR がすでにあるため、起票やアーカイブからの戻しができない。</summary>
+/// <param name="existing">同じ Head のアクティブな PR。</param>
+public sealed class DuplicatePullException(PullRequest existing)
+    : ReviewException($"Head が「{existing.Head}」のアクティブな PR {existing.Id} がすでにあります。") {
+    /// <summary>同じ Head のアクティブな PR の ID。</summary>
+    public string ExistingPullId { get; } = existing.Id;
 }

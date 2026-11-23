@@ -12,9 +12,13 @@ public static class ApiEndpoints {
     /// <param name="app">登録先の WebApplication。</param>
     public static void Map(WebApplication app) {
         var ui = app.MapGroup("/api/ui");
-        ui.MapGet("/session", (AgentInbox inbox) => new SessionResponse(inbox.IsWaiting));
+        ui.MapGet("/session", (AgentInbox inbox) => new SessionResponse(inbox.WaitingRepositories()));
         ui.MapGet("/pulls", ListPullsAsync);
         ui.MapGet("/pulls/{id}", GetPullAsync);
+        ui.MapPost("/pulls/{id}/archive", (string id, PullService pulls, CancellationToken cancellationToken) =>
+            pulls.ArchiveAsync(id, cancellationToken));
+        ui.MapPost("/pulls/{id}/unarchive", (string id, PullService pulls, CancellationToken cancellationToken) =>
+            pulls.UnarchiveAsync(id, MessageAuthor.Human, cancellationToken));
         ui.MapGet("/pulls/{id}/range", async (string id, PullService pulls, RangeService service, CancellationToken cancellationToken) =>
             await service.GetCurrentAsync(await pulls.GetAsync(id, cancellationToken), cancellationToken));
         ui.MapPut("/pulls/{id}/range", (string id, ReviewSelection selection, RangeService service, CancellationToken cancellationToken) =>
@@ -43,6 +47,8 @@ public static class ApiEndpoints {
         agent.MapPatch("/pulls/{id}", async (string id, EditPullRequest request, PullService pulls, ThreadService threads, CancellationToken cancellationToken) =>
             ToAgentPull(await pulls.EditAsync(id, request, cancellationToken), await threads.CountByPullAsync(cancellationToken), includeBody: true));
         agent.MapGet("/pulls", ListAgentPullsAsync);
+        agent.MapPost("/pulls/{id}/unarchive", async (string id, PullService pulls, ThreadService threads, CancellationToken cancellationToken) =>
+            ToAgentPull(await pulls.UnarchiveAsync(id, MessageAuthor.Agent, cancellationToken), await threads.CountByPullAsync(cancellationToken), includeBody: false));
         agent.MapGet("/pulls/{id}", async (string id, PullService pulls, ThreadService threads, CancellationToken cancellationToken) =>
             ToAgentPull(await pulls.GetAsync(id, cancellationToken), await threads.CountByPullAsync(cancellationToken), includeBody: true));
         agent.MapGet("/threads", ListAgentThreadsAsync);
@@ -84,7 +90,7 @@ public static class ApiEndpoints {
         var pull = await pulls.GetAsync(id, cancellationToken);
         var lastFile = await stateStore.LoadLastFileAsync(id, cancellationToken);
         return new PullDetailResponse(
-            pull.Id, pull.Title, pull.Body, pull.Base, pull.Head, pull.State, pull.WorkTreeRoot, pull.CreatedAt, pull.UpdatedAt, lastFile);
+            pull.Id, pull.Title, pull.Body, pull.Base, pull.Head, pull.State, pull.RepositoryKey, pull.WorkTreeRoot, pull.CreatedAt, pull.UpdatedAt, lastFile);
     }
 
     /// <summary>lr status 用に、サーバーの状態と、指定したフォルダーのリポジトリの PR の状況を返す。</summary>
@@ -97,7 +103,7 @@ public static class ApiEndpoints {
     private static async Task<StatusResponse> GetStatusAsync(
         string? directory, AgentInbox inbox, PullService pulls, ThreadService threads, CancellationToken cancellationToken) {
         if (string.IsNullOrEmpty(directory)) {
-            return new StatusResponse(Environment.ProcessId, inbox.IsWaiting, null, 0, 0);
+            return new StatusResponse(Environment.ProcessId, inbox.WaitingRepositories().Count > 0, null, 0, 0);
         }
         var location = await pulls.LocateAsync(directory, cancellationToken);
         var active = (await pulls.ListAsync(cancellationToken))
@@ -105,7 +111,7 @@ public static class ApiEndpoints {
             .Select(pull => pull.Id)
             .ToHashSet(StringComparer.Ordinal);
         var awaiting = await threads.CountAwaitingAgentAsync(active, cancellationToken);
-        return new StatusResponse(Environment.ProcessId, inbox.IsWaiting, location.WorkTreeRoot, active.Count, awaiting);
+        return new StatusResponse(Environment.ProcessId, inbox.IsWaiting(location.Key), location.WorkTreeRoot, active.Count, awaiting);
     }
 
     /// <summary>lr pr create 用に PR を起票する。</summary>
@@ -193,21 +199,31 @@ public static class ApiEndpoints {
     }
 
     /// <summary>
-    /// lr wait の long-poll。Claude にユーザーの未配信メッセージが来るまでレスポンスを返さない。
+    /// lr wait の long-poll。指定したリポジトリで、Claude に未配信のイベントが来るまでレスポンスを返さない。
     /// 待っている間は利用中として数えるので、Claude が待機している間はサーバーが自動で終了しない。
     /// </summary>
     /// <param name="context">HttpContext。</param>
+    /// <param name="repo">待ち受けるリポジトリの中のフォルダー。複数指定できる。</param>
+    /// <param name="pulls">PR サービス。リポジトリの特定に使う。</param>
     /// <param name="service">スレッドサービス。</param>
     /// <param name="activity">アクティビティトラッカー。</param>
     /// <param name="lifetime">アプリケーションのライフタイム。</param>
-    /// <returns>配信するイベント。別の lr wait が待機中なら 409、サーバーが終了するなら 503。</returns>
-    private static async Task<IResult> WaitAsync(HttpContext context, ThreadService service, ActivityTracker activity, IHostApplicationLifetime lifetime) {
+    /// <returns>配信するイベント。別の lr wait が同じリポジトリを待ち受けていれば 409、サーバーが終了するなら 503。</returns>
+    private static async Task<IResult> WaitAsync(
+        HttpContext context, string[] repo, PullService pulls, ThreadService service, ActivityTracker activity, IHostApplicationLifetime lifetime) {
+        if (repo.Length == 0) {
+            throw new ReviewException("待ち受けるリポジトリを指定してください。");
+        }
+        var repositoryKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var directory in repo) {
+            repositoryKeys.Add((await pulls.LocateAsync(directory, context.RequestAborted)).Key);
+        }
         using var connection = activity.Connect();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
         try {
-            var events = await service.WaitForAgentAsync(linked.Token);
+            var events = await service.WaitForAgentAsync(repositoryKeys, linked.Token);
             return events is null
-                ? Results.Json(new ErrorResponse("別の lr wait がすでに待機しています。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status409Conflict)
+                ? Results.Json(new ErrorResponse("別の lr wait が同じリポジトリをすでに待ち受けています。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status409Conflict)
                 : Results.Json(events, ApiJsonContext.Default.AgentEventsResponse);
         } catch (OperationCanceledException) when (lifetime.ApplicationStopping.IsCancellationRequested && !context.RequestAborted.IsCancellationRequested) {
             return Results.Json(new ErrorResponse("サーバーが終了しました。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status503ServiceUnavailable);

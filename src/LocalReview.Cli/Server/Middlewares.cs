@@ -120,6 +120,8 @@ public sealed class ErrorResponder(RequestDelegate next) {
             await WriteErrorAsync(context, StatusCodes.Status404NotFound, exception.Message);
         } catch (PullNotFoundException exception) {
             await WriteErrorAsync(context, StatusCodes.Status404NotFound, exception.Message);
+        } catch (DuplicatePullException exception) {
+            await WriteErrorAsync(context, StatusCodes.Status409Conflict, exception.Message, exception.ExistingPullId);
         } catch (PullArchivedException exception) {
             await WriteErrorAsync(context, StatusCodes.Status423Locked, exception.Message);
         } catch (ReviewException exception) {
@@ -135,13 +137,14 @@ public sealed class ErrorResponder(RequestDelegate next) {
     /// <param name="context">HttpContext。</param>
     /// <param name="statusCode">ステータスコード。</param>
     /// <param name="message">ユーザーに表示するメッセージ。</param>
+    /// <param name="pullId">エラーに関係する PR の ID。</param>
     /// <returns>書き込みの完了を表すタスク。</returns>
-    private static async Task WriteErrorAsync(HttpContext context, int statusCode, string message) {
+    private static async Task WriteErrorAsync(HttpContext context, int statusCode, string message, string? pullId = null) {
         if (context.Response.HasStarted) {
             return;
         }
         context.Response.StatusCode = statusCode;
         context.Response.ContentType = "application/json; charset=utf-8";
-        await JsonSerializer.SerializeAsync(context.Response.Body, new ErrorResponse(message), ApiJsonContext.Default.ErrorResponse);
+        await JsonSerializer.SerializeAsync(context.Response.Body, new ErrorResponse(message, pullId), ApiJsonContext.Default.ErrorResponse);
     }
 }

@@ -22,6 +22,7 @@ public enum PullState {
 /// <param name="CreatedAt">起票日時。</param>
 /// <param name="UpdatedAt">最後に更新した日時。一覧の並び順に使う。</param>
 /// <param name="Selection">範囲セレクターの選択。<see langword="null"/> ならデフォルト。</param>
+/// <param name="StateChanges">状態の変化の履歴。古い順。<see langword="null"/> なら変化なし。</param>
 public sealed record PullRequest(
     string Id,
     string RepositoryKey,
@@ -34,7 +35,25 @@ public sealed record PullRequest(
     PullState State,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    ReviewSelection? Selection);
+    ReviewSelection? Selection,
+    IReadOnlyList<PullStateChange>? StateChanges = null);
+
+/// <summary>PR の状態の変化。アーカイブとアーカイブからの戻し。</summary>
+/// <param name="State">変化した後の状態。</param>
+/// <param name="ChangedBy">変えた人。</param>
+/// <param name="ChangedAt">変えた日時。</param>
+/// <param name="DeliveredToAgent">Claude に配信したなら <see langword="true"/>。Claude 自身の変化は最初から <see langword="true"/>。</param>
+public sealed record PullStateChange(PullState State, MessageAuthor ChangedBy, DateTimeOffset ChangedAt, bool DeliveredToAgent);
+
+/// <summary>Claude に配信する PR の状態の変化。</summary>
+/// <param name="Pull">対象の PR。</param>
+/// <param name="State">変化した後の状態。</param>
+public sealed record PullStateEvent(PullRequest Pull, PullState State);
+
+/// <summary>状態を変えた結果。</summary>
+/// <param name="Pull">変えた後の PR。変えられなかったときは <see langword="null"/>。</param>
+/// <param name="Duplicate">アーカイブから戻そうとした PR と同じ Head のアクティブな PR。あれば戻さない。</param>
+public sealed record PullStateResult(PullRequest? Pull, PullRequest? Duplicate);
 
 /// <summary>起票の内容。</summary>
 /// <param name="RepositoryKey">リポジトリを識別するキー。</param>
@@ -87,6 +106,69 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
             $"p-{number}", draft.RepositoryKey, draft.CommonDirectory, draft.WorkTreeRoot,
             draft.Title, draft.Body, draft.Base, draft.Head, PullState.Active, now, now, null);
         return (new PullBook(number, [.. Pulls, created]), new PullCreation(created, null, archived));
+    }
+
+    /// <summary>
+    /// PR の状態を変える。すでにその状態なら何もしない。
+    /// アーカイブから戻すとき、同じリポジトリで同じ Head のアクティブな PR があれば戻さない（アクティブな PR は Head ごとに1つまで）。
+    /// ユーザーによる変化は、Claude に配信するまで未配信として残す。
+    /// </summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="state">変えた後の状態。</param>
+    /// <param name="changedBy">変える人。</param>
+    /// <param name="now">現在日時。</param>
+    /// <returns>更新後の一覧と、変えた結果。PR がなければ <see langword="null"/>。</returns>
+    public (PullBook Book, PullStateResult Result)? ChangeState(string pullId, PullState state, MessageAuthor changedBy, DateTimeOffset now) {
+        var current = Find(pullId);
+        if (current is null) {
+            return null;
+        }
+        if (current.State == state) {
+            return (this, new PullStateResult(current, null));
+        }
+        if (state == PullState.Active) {
+            var duplicate = Pulls.SingleOrDefault(pull => pull.State == PullState.Active
+                && string.Equals(pull.RepositoryKey, current.RepositoryKey, StringComparison.Ordinal)
+                && string.Equals(pull.Head, current.Head, StringComparison.Ordinal));
+            if (duplicate is not null) {
+                return (this, new PullStateResult(null, duplicate));
+            }
+        }
+        var change = new PullStateChange(state, changedBy, now, changedBy == MessageAuthor.Agent);
+        // Claude 自身が変えたなら、それより前の変化も Claude は知っているので配信済みにする。
+        var history = (current.StateChanges ?? [])
+            .Select(previous => changedBy == MessageAuthor.Agent ? previous with { DeliveredToAgent = true } : previous);
+        var (book, updated) = Replace(pullId, pull => pull with {
+            State = state,
+            UpdatedAt = now,
+            StateChanges = [.. history, change],
+        })!.Value;
+        return (book, new PullStateResult(updated, null));
+    }
+
+    /// <summary>Claude に未配信の状態の変化を、変えた順に集める。1つの PR で何度か変わっていれば、未配信のうち最後の変化だけを返す。</summary>
+    /// <param name="pullIds">対象の PR の ID。</param>
+    /// <returns>配信する状態の変化。</returns>
+    public IReadOnlyList<PullStateEvent> CollectUndeliveredStateChanges(IReadOnlySet<string> pullIds) {
+        return Pulls
+            .Where(pull => pullIds.Contains(pull.Id))
+            .Select(pull => (Pull: pull, Last: pull.StateChanges?.LastOrDefault(change => !change.DeliveredToAgent)))
+            .Where(item => item.Last is not null)
+            .OrderBy(item => item.Last!.ChangedAt)
+            .Select(item => new PullStateEvent(item.Pull, item.Last!.State))
+            .ToList();
+    }
+
+    /// <summary>指定した PR の状態の変化をすべて配信したことにする。</summary>
+    /// <param name="pullIds">配信した PR の ID。</param>
+    /// <returns>更新後の一覧。</returns>
+    public PullBook MarkStateChangesDelivered(IEnumerable<string> pullIds) {
+        var delivered = pullIds.ToHashSet(StringComparer.Ordinal);
+        return this with {
+            Pulls = Pulls.Select(pull => delivered.Contains(pull.Id) && pull.StateChanges is not null
+                ? pull with { StateChanges = pull.StateChanges.Select(change => change with { DeliveredToAgent = true }).ToList() }
+                : pull).ToList(),
+        };
     }
 
     /// <summary>1つの PR を置き換える。</summary>

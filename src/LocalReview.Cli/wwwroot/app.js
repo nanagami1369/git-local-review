@@ -55,6 +55,8 @@ const state = {
   scrollToLatest: new Set(),
   /** 差分を一度でも読み込んだか。「ファイル」タブを初めて開いたときに読み込む。 */
   filesLoaded: false,
+  /** lr wait が待ち受けているリポジトリのキー。 */
+  waitingRepositories: [],
   stopped: false,
 };
 
@@ -371,6 +373,10 @@ function createStatusTrigger(path) {
   trigger.title = info.value;
   trigger.setAttribute("aria-label", `ステータス: ${info.value}`);
   trigger.setAttribute("aria-haspopup", "menu");
+  if (isReadOnly()) {
+    trigger.disabled = true;
+    return trigger;
+  }
   trigger.addEventListener("mouseenter", () => openStatusMenu(trigger, false));
   trigger.addEventListener("mouseleave", scheduleStatusMenuClose);
   trigger.addEventListener("click", () => openStatusMenu(trigger, true));
@@ -761,7 +767,7 @@ function createRow(row) {
       number.textContent = String(cell.number);
       number.dataset.side = side;
       number.dataset.line = String(cell.number);
-      number.classList.add("is-selectable");
+      if (!isReadOnly()) { number.classList.add("is-selectable"); }
       code.textContent = cell.text;
       const resolved = resolvedMarkers.get(`${side}:${cell.number}`);
       if (resolved) { number.prepend(createResolvedMarker(resolved)); }
@@ -1327,6 +1333,9 @@ function createThreadBox(item) {
     box.append(hiddenNote, messages);
   }
 
+  // アーカイブ済みの PR は読み取り専用なので、返信や解決の操作を出さない。
+  if (isReadOnly()) { return box; }
+
   if (thread.resolved) {
     const actions = document.createElement("div");
     actions.className = "thread-actions";
@@ -1736,8 +1745,19 @@ function showNotice(text) {
   elements.connectionNotice.hidden = !text;
 }
 
-/** 右上に、Claude（lr wait）が待機しているかを出す。 */
-function renderAgentState(waiting) {
+/** アーカイブ済みの PR は読み取り専用。コメント、返信、解決、ステータスの変更をできなくする。 */
+function isReadOnly() {
+  return state.pull?.state === "Archived";
+}
+
+/**
+ * 右上に、Claude（lr wait）が待機しているかを出す。PR 詳細ではその PR のリポジトリを待ち受けているか、PR 一覧では1つでも待ち受けているかで決める。
+ */
+function renderAgentState(repositoryKeys) {
+  state.waitingRepositories = repositoryKeys;
+  const waiting = state.pullId
+    ? Boolean(state.pull) && repositoryKeys.includes(state.pull.repositoryKey)
+    : repositoryKeys.length > 0;
   elements.agentState.classList.toggle("is-waiting", waiting);
   elements.agentState.textContent = waiting ? "● Claude 待機中" : "○ Claude 未接続";
   elements.agentState.title = waiting
@@ -1748,7 +1768,7 @@ function renderAgentState(waiting) {
 async function loadSession() {
   try {
     const session = await api("/api/ui/session");
-    renderAgentState(session.agentWaiting);
+    renderAgentState(session.waitingRepositories);
   } catch (error) {
     showError(error);
   }
@@ -1775,7 +1795,7 @@ function connectEvents(handlers) {
     }
   });
   source.addEventListener("agent", (event) => {
-    renderAgentState(JSON.parse(event.data).waiting);
+    renderAgentState(JSON.parse(event.data).waitingRepositories);
   });
   source.addEventListener("pull", (event) => handlers.pull?.(JSON.parse(event.data)));
   source.addEventListener("changes", (event) => handlers.changes?.(JSON.parse(event.data)));
@@ -1931,8 +1951,17 @@ function initPullList() {
 
 async function loadPull() {
   try {
+    const previousState = state.pull?.state;
     state.pull = await api(pullApi(""));
     renderPullHeader();
+    renderAgentState(state.waitingRepositories);
+    // アーカイブ（または戻し）で読み取り専用が切り替わったら、差分の操作の出し分けを作り直す。
+    if (previousState && previousState !== state.pull.state && state.filesLoaded) {
+      clearSelection();
+      state.lastChangesJson = null;
+      state.lastFileJson = null;
+      await loadChanges();
+    }
     return state.pull;
   } catch (error) {
     document.getElementById("pull-title").textContent = error.message;
@@ -1948,6 +1977,13 @@ function renderPullHeader() {
   document.getElementById("pull-repository").textContent = pull.repository;
   document.getElementById("branch-pair").replaceWith(Object.assign(createBranchPair(pull), { id: "branch-pair" }));
   document.title = `${pull.title} - LocalReview`;
+  const archived = pull.state === "Archived";
+  document.getElementById("archived-notice").hidden = !archived;
+  const archiveButton = document.getElementById("pull-archive");
+  archiveButton.textContent = archived ? "アーカイブから戻す" : "アーカイブ";
+  archiveButton.title = archived
+    ? "アクティブに戻して、コメントやステータスを変更できるようにする"
+    : "見終わった PR をアーカイブする。読み取り専用になり、Claude Code に伝わる";
   elements.pullBody.replaceChildren(pull.body
     ? renderMarkdown(pull.body, { rich: true })
     : Object.assign(document.createElement("p"), { className: "pull-body-empty", textContent: "Description はありません。" }));
@@ -2012,6 +2048,19 @@ async function initPullPage() {
   for (const button of document.querySelectorAll(".pull-tab")) {
     button.addEventListener("click", () => chooseTab(button.dataset.tab));
   }
+  const archiveButton = document.getElementById("pull-archive");
+  archiveButton.addEventListener("click", async () => {
+    const action = isReadOnly() ? "unarchive" : "archive";
+    archiveButton.disabled = true;
+    try {
+      await api(pullApi(`/${action}`), { method: "POST" });
+      await loadPull();
+    } catch (error) {
+      showError(error);
+    } finally {
+      archiveButton.disabled = false;
+    }
+  });
   document.getElementById("range-reset").addEventListener("click", async () => {
     try {
       state.range = await api(pullApi("/range/reset"), { method: "POST" });

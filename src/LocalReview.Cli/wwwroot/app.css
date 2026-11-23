@@ -251,6 +251,25 @@ button:focus-visible, input:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.pull-archive {
+  margin-left: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  white-space: nowrap;
+}
+
+.archived-notice {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--notice-surface);
+  color: var(--notice);
+}
+
+.status-trigger:disabled { cursor: default; }
+
 .pull-meta {
   display: flex;
   flex-wrap: wrap;

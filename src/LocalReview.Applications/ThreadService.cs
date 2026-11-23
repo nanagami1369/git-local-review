@@ -52,10 +52,10 @@ public sealed record AgentThread(
 public sealed record AgentPullReference(string Id, string Title, string Repository);
 
 /// <summary>Claude に渡すイベント。</summary>
-/// <param name="Type"><c>thread.created</c>、<c>thread.replied</c>、<c>thread.reopened</c> のいずれか。</param>
-/// <param name="Pull">スレッドの PR。</param>
-/// <param name="Thread">対象のスレッド。</param>
-public sealed record AgentEventView(string Type, AgentPullReference Pull, AgentThread Thread);
+/// <param name="Type"><c>thread.created</c>、<c>thread.replied</c>、<c>thread.reopened</c>、<c>pull.archived</c>、<c>pull.unarchived</c> のいずれか。</param>
+/// <param name="Pull">対象の PR。</param>
+/// <param name="Thread">対象のスレッド。PR のイベントでは <see langword="null"/>。</param>
+public sealed record AgentEventView(string Type, AgentPullReference Pull, AgentThread? Thread);
 
 /// <summary>lr wait の出力。</summary>
 /// <param name="Events">配信するイベント。</param>
@@ -67,7 +67,7 @@ public sealed record AgentThreadsResponse(IReadOnlyList<AgentThread> Threads);
 
 /// <summary>lr reply の結果。</summary>
 /// <param name="ThreadId">返信したスレッドの ID。</param>
-/// <param name="AgentWaiting">lr wait が待機中なら <see langword="true"/>。</param>
+/// <param name="AgentWaiting">スレッドのリポジトリを待ち受けている lr wait があれば <see langword="true"/>。</param>
 public sealed record AgentReplyResponse(string ThreadId, bool AgentWaiting);
 
 /// <summary>スレッドの作成、メッセージ、解決と、Claude へ渡す形への変換を扱う。</summary>
@@ -200,11 +200,12 @@ public sealed class ThreadService(
     /// <param name="threadId">スレッドの ID。</param>
     /// <param name="body">本文。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>返信の結果。lr wait の待機状態を含む。</returns>
+    /// <returns>返信の結果。スレッドのリポジトリを待ち受けている lr wait があるかを含む。</returns>
     public async Task<AgentReplyResponse> AddAgentReplyAsync(string threadId, string body, CancellationToken cancellationToken) {
         var thread = await AddMessageAsync(threadId, MessageAuthor.Agent, body, cancellationToken);
         _notifier.ThreadsChanged(thread.PullId, thread.Path);
-        return new AgentReplyResponse(thread.Id, _inbox.IsWaiting);
+        var pull = await _pullService.GetAsync(thread.PullId, cancellationToken);
+        return new AgentReplyResponse(thread.Id, _inbox.IsWaiting(pull.RepositoryKey));
     }
 
     /// <summary>スレッドを解決済みにする、または再び開く。</summary>
@@ -238,22 +239,33 @@ public sealed class ThreadService(
         return new AgentThreadsResponse(await ToAgentThreadsAsync(threads, cancellationToken));
     }
 
-    /// <summary>ユーザーの未配信メッセージを待ち受け、Claude 向けの形式に変換する。</summary>
+    /// <summary>リポジトリの集合で、ユーザーの未配信の書き込みを待ち受け、Claude 向けの形式に変換する。</summary>
+    /// <param name="repositoryKeys">待ち受けるリポジトリのキー。</param>
     /// <param name="cancellationToken">キャンセルトークン。lr wait の切断時にキャンセルされる。</param>
-    /// <returns>配信するイベント。別の lr wait が待機中なら <see langword="null"/>。</returns>
-    public async Task<AgentEventsResponse?> WaitForAgentAsync(CancellationToken cancellationToken) {
-        var result = await _inbox.WaitAsync(cancellationToken);
+    /// <returns>配信するイベント。PR の状態の変化を先に並べる。別の lr wait が同じリポジトリを待ち受けていれば <see langword="null"/>。</returns>
+    public async Task<AgentEventsResponse?> WaitForAgentAsync(IReadOnlySet<string> repositoryKeys, CancellationToken cancellationToken) {
+        var result = await _inbox.WaitAsync(repositoryKeys, cancellationToken);
         if (result.IsBusy) {
             return null;
         }
-        var threads = await ToAgentThreadsAsync(result.Events.Select(item => item.Thread).ToList(), cancellationToken);
+        var pullViews = result.PullEvents.Select(item => new AgentEventView(
+            item.State == PullState.Archived ? "pull.archived" : "pull.unarchived",
+            ToReference(item.Pull),
+            null));
+        var threads = await ToAgentThreadsAsync(result.ThreadEvents.Select(item => item.Thread).ToList(), cancellationToken);
         var pulls = (await _pullService.ListAsync(cancellationToken)).ToDictionary(pull => pull.Id, StringComparer.Ordinal);
-        var views = result.Events.Zip(threads, (item, thread) => {
-            var pull = pulls.GetValueOrDefault(thread.PullId);
-            var reference = new AgentPullReference(thread.PullId, pull?.Title ?? "", pull?.WorkTreeRoot ?? "");
+        var threadViews = result.ThreadEvents.Zip(threads, (item, thread) => {
+            var reference = pulls.TryGetValue(thread.PullId, out var pull) ? ToReference(pull) : new AgentPullReference(thread.PullId, "", "");
             return new AgentEventView(EventType(item.Kind), reference, thread);
-        }).ToList();
-        return new AgentEventsResponse(views);
+        });
+        return new AgentEventsResponse([.. pullViews, .. threadViews]);
+    }
+
+    /// <summary>PR を Claude に渡す要約にする。</summary>
+    /// <param name="pull">PR。</param>
+    /// <returns>PR の要約。</returns>
+    private static AgentPullReference ToReference(PullRequest pull) {
+        return new AgentPullReference(pull.Id, pull.Title, pull.WorkTreeRoot);
     }
 
     /// <summary>Claude の返事を待っているスレッドの数を数える。</summary>

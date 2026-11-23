@@ -132,25 +132,34 @@ public sealed class Commands {
     }
 
     /// <summary>
-    /// Claude にユーザーの未配信メッセージが来るまで待ち、来たら JSON で出力して終了する。期限はない。
+    /// 対象のリポジトリで、Claude に未配信のイベント（コメント、アーカイブなど）が来るまで待ち、来たら JSON で出力して終了する。期限はない。
     /// Claude Code ではバックグラウンドで実行し、終了したら出力を読んで返信し、もう一度実行する。
     /// </summary>
+    /// <param name="repo">待ち受けるリポジトリ（の中のフォルダー）。複数のときはカンマで区切る。省略すると今のリポジトリ。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>終了コード。サーバーが起動していない・終了したら 2、別の lr wait が待機中なら 4。</returns>
-    public async Task<int> Wait(CancellationToken cancellationToken = default) {
+    /// <returns>終了コード。git リポジトリの外、またはサーバーが起動していない・終了したら 2、別の lr wait が同じリポジトリを待ち受けていれば 4。</returns>
+    public async Task<int> Wait(string[]? repo = null, CancellationToken cancellationToken = default) {
+        var directories = repo is { Length: > 0 } ? repo.Select(Path.GetFullPath).ToList() : null;
+        if (directories is null) {
+            var repository = await LocalInstance.FindRepositoryAsync(cancellationToken);
+            if (repository is null) {
+                return ReportNotRepository();
+            }
+            directories = [repository.WorkTreeRoot];
+        }
         using var client = await ConnectAsync(cancellationToken);
         if (client is null) {
             return ExitCodes.NoServer;
         }
         ServerReply reply;
         try {
-            reply = await client.WaitAsync(cancellationToken);
+            reply = await client.WaitAsync(directories, cancellationToken);
         } catch (HttpRequestException) {
             await Console.Error.WriteLineAsync("サーバーとの接続が切れました。lr open でサーバーを起動してから、lr wait をやり直してください。");
             return ExitCodes.NoServer;
         }
         if (reply.StatusCode == HttpStatusCode.Conflict) {
-            await Console.Error.WriteLineAsync("別の lr wait がすでに待機しています。このコマンドは不要です。");
+            await Console.Error.WriteLineAsync("別の lr wait が同じリポジトリをすでに待ち受けています。このコマンドは不要です。");
             return ExitCodes.AlreadyWaiting;
         }
         if (reply.StatusCode == HttpStatusCode.ServiceUnavailable) {
@@ -323,6 +332,28 @@ public sealed class PullCommands {
             return ExitCodes.ReportFailure(reply);
         }
         Console.WriteLine(CliOutput.Serialize(JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentPullsResponse)!));
+        return ExitCodes.Success;
+    }
+
+    /// <summary>アーカイブ済みの PR をアクティブに戻す。</summary>
+    /// <param name="pullId">PR の ID（例: p-7）。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>終了コード。PR が存在しなければ 3、同じ Head のアクティブな PR があれば 5。</returns>
+    public async Task<int> Unarchive([Argument] string pullId, CancellationToken cancellationToken = default) {
+        var instance = await StartAsync(cancellationToken);
+        if (instance is null) {
+            return ExitCodes.Error;
+        }
+        using var client = new InstanceClient(instance);
+        var reply = await client.UnarchivePullAsync(pullId, cancellationToken);
+        if (reply.StatusCode == HttpStatusCode.Conflict) {
+            await Console.Error.WriteLineAsync(reply.ErrorMessage());
+            return ExitCodes.DuplicatePull;
+        }
+        if (!reply.IsSuccess) {
+            return ExitCodes.ReportFailure(reply);
+        }
+        Console.WriteLine($"アーカイブから戻しました（{pullId}）");
         return ExitCodes.Success;
     }
 

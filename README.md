@@ -51,6 +51,7 @@ Claude Code に「PR 出して」「レビューしよう」と頼む。Claude C
 4. 行番号をクリック（Shift+クリックやドラッグで範囲）して、コメントを書く
 5. Claude Code の返信を読み、返信するか「解決」を押す
 6. 一覧のマーカーから、ファイルのステータスを付ける
+7. 見終わったら「アーカイブ」を押す。アーカイブした PR は読み取り専用になり、Claude Code にも伝わる。「アーカイブから戻す」で戻せる
 
 ステータスは自分の進み具合の記録で、Claude Code には渡さない。
 
@@ -65,8 +66,9 @@ Claude Code に「PR 出して」「レビューしよう」と頼む。Claude C
 | `lr pr edit <PR ID> [--title] [--body \| --body-file] [--base]` | PR のタイトル、Description、Base を書き換える |
 | `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す |
 | `lr pr show <PR ID>` | PR の詳細を JSON で出す |
+| `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す |
 | `lr threads [<PR ID>] [--open]` | スレッドの一覧を JSON で出す。PR ID を省略すると、このリポジトリのアクティブな PR すべてが対象 |
-| `lr wait` | 次のコメントが来るまで待ち、JSON で出す |
+| `lr wait [--repo <フォルダー>,<フォルダー>...]` | 次のコメントかアーカイブが来るまで待ち、JSON で出す。`--repo` を省略すると今のリポジトリが対象 |
 | `lr reply <スレッドID> -m <本文>` | スレッドに返信する。本文は標準入力からも渡せる |
 
 サーバーはユーザーごとに1つ起動し、ブラウザも `lr wait` も接続していない状態が30分続くと自動で止まる。

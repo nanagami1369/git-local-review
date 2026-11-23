@@ -111,7 +111,7 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | `lr pr show <PR ID>` | PR の詳細（Title、Description、Base、Head、状態、スレッドの件数）を JSON で出す | Claude |
 | `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す | Claude |
 | `lr threads [<PR ID>] [--open]` | スレッドを JSON で出す。PR ID を省略すると、このリポジトリのアクティブな PR すべてが対象。`--open` は「未解決で、最後のメッセージがユーザー」のスレッドだけ | Claude |
-| `lr wait [--repo <path>]...` | 対象のリポジトリで、Claude に未配信のイベントが来るまで待ち、来たら JSON で出して終了する。`--repo` を省略すると今のリポジトリが対象 | Claude |
+| `lr wait [--repo <path>,<path>...]` | 対象のリポジトリで、Claude に未配信のイベントが来るまで待ち、来たら JSON で出して終了する。複数のリポジトリはカンマで区切って1つの `--repo` に渡す（コマンド解析の ConsoleAppFramework は、同じオプションを2回書くと最後の値だけを使うため）。`--repo` を省略すると今のリポジトリが対象 | Claude |
 | `lr reply <threadId> [-m <本文>]` | 標準入力（または `-m`）の本文をスレッドに返信する | Claude |
 | `lr stop` | サーバーを終了する | ユーザー |
 | `lr serve` | サーバー本体。`lr open` が内部で起動する | 内部用 |
@@ -507,7 +507,7 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 - 「レビューしよう」「PR 出して」などで起動する
 - 第3節の手順 2 の順に実行する
 - コードを直したら、Description が実態とずれていないか見直し、ずれていれば `lr pr edit` で直す
-- `lr wait` は Bash のバックグラウンド実行で起動する。add-dir で複数のリポジトリを扱っているときは、PR を起票したリポジトリをすべて `--repo` で指定する。終了したら出力を読んで返信し、もう一度起動する
+- `lr wait` は Bash のバックグラウンド実行で起動する。add-dir で複数のリポジトリを扱っているときは、PR を起票したリポジトリをカンマで区切ってすべて `--repo` に渡す。終了したら出力を読んで返信し、もう一度起動する
 - `lr wait` が終了コード 2 で終わったら `lr open` を実行してからやり直す
 - `pull.archived` を受け取ったら、その PR は閉じたものとして扱い、そのスレッドには返信しない。待ち受けているリポジトリにアクティブな PR が残っていなければ、`lr wait` を再起動しない
 - アーカイブ済みの PR のブランチで作業を再開するときは、新しく起票せず `lr pr unarchive` で戻す
@@ -584,7 +584,7 @@ scripts/install.ps1                     ソースからのインストールと�
 | 3 | スレッドの UI、Claude 向け API、`lr threads` / `lr wait` / `lr reply`、Skill | 完了 |
 | 4 | outdated の表示、前後行の展開 | 完了 |
 | 5 | ユーザー単位のサーバーと保存先、PR のデータ、`lr pr create` / `edit` / `list` / `show`、PR 一覧、PR 詳細（概要タブと、既存の差分表示をファイルタブに移したもの）、スレッドとステータスを PR 単位に移す、範囲セレクターを Head のコミット列で選ぶ形にする | 完了 |
-| 6 | `lr wait` のリポジトリ指定、アーカイブと戻す（`lr pr unarchive`）、`pull.*` イベント、アーカイブ済みの PR の読み取り専用表示、Skill の更新 | 起票からアーカイブまで、Claude Code とやり取りしながら回せる |
+| 6 | `lr wait` のリポジトリ指定、アーカイブと戻す（`lr pr unarchive`）、`pull.*` イベント、アーカイブ済みの PR の読み取り専用表示、Skill の更新 | 完了 |
 | 7 | Head の記録と以前の Head | rebase や force push の前後も追える |
 
 ### 試作で検証すること
