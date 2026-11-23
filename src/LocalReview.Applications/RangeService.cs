@@ -8,6 +8,7 @@ namespace LocalReview.Applications;
 /// <param name="MergeBase">merge-base のコミット。</param>
 /// <param name="Line">Head のコミット列。新しい順に並び、merge-base は含めない。</param>
 /// <param name="IsLineTruncated">コミット列が長いため古い側を省いたなら <see langword="true"/>。</param>
+/// <param name="PreviousHeads">以前の Head。rebase や force push で今のコミット列から外れた、記録済みの Head。新しい順。</param>
 /// <param name="WorkTreeRoot">Head をチェックアウトしている作業ツリーのルート。どこでもチェックアウトしていなければ <see langword="null"/>。</param>
 /// <param name="Selection">解決に使った選択。</param>
 /// <param name="FromSha">範囲の始まりのコミット SHA。</param>
@@ -19,6 +20,7 @@ public sealed record ResolvedRange(
     LineCommit MergeBase,
     IReadOnlyList<LineCommit> Line,
     bool IsLineTruncated,
+    IReadOnlyList<PreviousHead> PreviousHeads,
     string? WorkTreeRoot,
     ReviewSelection Selection,
     string FromSha,
@@ -28,8 +30,21 @@ public sealed record ResolvedRange(
 /// <summary>PR の範囲セレクターの選択を扱う。選択は PR ごとに保存する。</summary>
 /// <param name="locator">リポジトリの探索。</param>
 /// <param name="gitFactory">git の操作を作るファクトリー。</param>
-/// <param name="pullService">PR サービス。選択の保存に使う。</param>
-public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFactory gitFactory, PullService pullService) {
+/// <param name="pullService">PR サービス。選択と Head の記録の保存に使う。</param>
+/// <param name="timeProvider">TimeProvider。</param>
+public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFactory gitFactory, PullService pullService, TimeProvider timeProvider) {
+    /// <summary>TimeProvider。Head を記録した日時に使う。</summary>
+    private readonly TimeProvider _timeProvider = timeProvider;
+
+    /// <summary>
+    /// 「リポジトリ、記録した Head、今の Head」の組ごとの、以前の Head の判定結果。今の Head の祖先なら <see langword="null"/>。
+    /// コミットは書き換わらないので、組が同じなら結果も変わらない（gc でコミットが消えた場合だけは古いまま残る）。
+    /// </summary>
+    private readonly Dictionary<(string RepositoryKey, string RecordedSha, string HeadSha), PreviousHead?> _previousHeadCache = [];
+
+    /// <summary><see cref="_previousHeadCache"/> のロック。</summary>
+    private readonly Lock _previousHeadCacheGate = new();
+
     /// <summary>コミット列として取得するコミットの上限。</summary>
     public const int LineLimit = 200;
 
@@ -120,11 +135,16 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
         var baseSha = await baseTask ?? throw new ReviewException($"Base のブランチ「{pull.Base}」が見つかりません。");
         var (mergeBase, line, isTruncated) = await GetLineAsync(git, pull, headSha, baseSha, cancellationToken);
         var mergeBaseSha = mergeBase.Sha;
+        // サーバーが見た Head を記録する。前回と同じなら記録しない（ファイルにも書かない）。
+        if (!string.Equals(pull.HeadRecords?.LastOrDefault()?.Sha, headSha, StringComparison.Ordinal)) {
+            pull = await _pullService.RecordHeadAsync(pull.Id, new HeadRecord(headSha, mergeBaseSha, _timeProvider.GetUtcNow()), cancellationToken);
+        }
+        var previousHeads = await FindPreviousHeadsAsync(git, pull, headSha, mergeBaseSha, line, cancellationToken);
 
         var from = selection.From;
         var to = selection.To;
-        var fromPosition = FindPosition(from, mergeBaseSha, line);
-        var toPosition = FindPosition(to, mergeBaseSha, line);
+        var fromPosition = FindPosition(from, mergeBaseSha, line, previousHeads);
+        var toPosition = FindPosition(to, mergeBaseSha, line, previousHeads);
         if (strict) {
             if (fromPosition is null || toPosition is null) {
                 throw new ReviewException("選んだコミットが Head のコミット列の上にありません。");
@@ -150,7 +170,7 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
             : workTreeRoot is null ? headSha
             : null;
         return new ResolvedRange(
-            pull.Base, pull.Head, mergeBase, line, isTruncated, workTreeRoot, new ReviewSelection(from, to), fromSha, toSha, gitDirectory);
+            pull.Base, pull.Head, mergeBase, line, isTruncated, previousHeads, workTreeRoot, new ReviewSelection(from, to), fromSha, toSha, gitDirectory);
     }
 
     /// <summary>merge-base とコミット列を算出する。同じコミットの組で算出したことがあればキャッシュを使う。</summary>
@@ -193,18 +213,83 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
     private sealed record LineInfo(LineCommit MergeBase, IReadOnlyList<LineCommit> Line, bool IsTruncated);
 
     /// <summary>
+    /// 記録した Head のうち、今の Head の祖先でなくなったもの（rebase や force push で外れたもの）を以前の Head として集める。
+    /// コミット列にある記録は祖先なので git を呼ばずに除く。
+    /// </summary>
+    /// <param name="git">git の操作。</param>
+    /// <param name="pull">PR。</param>
+    /// <param name="headSha">今の Head のコミット SHA。</param>
+    /// <param name="mergeBaseSha">merge-base のコミット SHA。</param>
+    /// <param name="line">コミット列（新しい順）。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>以前の Head。記録の新しい順。</returns>
+    private async Task<IReadOnlyList<PreviousHead>> FindPreviousHeadsAsync(
+        IGitRepository git, PullRequest pull, string headSha, string mergeBaseSha, IReadOnlyList<LineCommit> line, CancellationToken cancellationToken) {
+        var onLine = line.Select(commit => commit.Sha).Append(mergeBaseSha).Append(headSha).ToHashSet(StringComparer.Ordinal);
+        var candidates = (pull.HeadRecords ?? [])
+            .Where(record => !onLine.Contains(record.Sha))
+            .GroupBy(record => record.Sha, StringComparer.Ordinal)
+            .Select(group => group.MaxBy(record => record.RecordedAt)!)
+            .OrderByDescending(record => record.RecordedAt);
+        var previousHeads = new List<PreviousHead>();
+        foreach (var record in candidates) {
+            var key = (pull.RepositoryKey, record.Sha, headSha);
+            PreviousHead? previous;
+            bool cached;
+            lock (_previousHeadCacheGate) {
+                cached = _previousHeadCache.TryGetValue(key, out previous);
+            }
+            if (!cached) {
+                previous = await InspectPreviousHeadAsync(git, record.Sha, headSha, cancellationToken);
+                lock (_previousHeadCacheGate) {
+                    if (_previousHeadCache.Count >= LineCacheLimit * 4) {
+                        _previousHeadCache.Clear();
+                    }
+                    _previousHeadCache[key] = previous;
+                }
+            }
+            if (previous is not null) {
+                previousHeads.Add(previous with { RecordedAt = record.RecordedAt });
+            }
+        }
+        return previousHeads;
+    }
+
+    /// <summary>記録した Head が以前の Head（今の Head の祖先でない）か調べ、表示する情報を集める。</summary>
+    /// <param name="git">git の操作。</param>
+    /// <param name="recordedSha">記録した Head のコミット SHA。</param>
+    /// <param name="headSha">今の Head のコミット SHA。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>以前の Head。今の Head の祖先なら <see langword="null"/>。記録した日時は呼び出し側で入れる。</returns>
+    private static async Task<PreviousHead?> InspectPreviousHeadAsync(IGitRepository git, string recordedSha, string headSha, CancellationToken cancellationToken) {
+        // reflog から外れて gc されたコミットは取得できない。候補には残し、選べなくする。
+        if (await git.ResolveCommitAsync(recordedSha, cancellationToken) is null) {
+            return new PreviousHead(recordedSha, recordedSha[..Math.Min(7, recordedSha.Length)], "", DateTimeOffset.MinValue, false);
+        }
+        if (await git.IsAncestorAsync(recordedSha, headSha, cancellationToken)) {
+            return null;
+        }
+        var commit = await git.GetCommitAsync(recordedSha, cancellationToken);
+        return new PreviousHead(commit.Sha, commit.ShortSha, commit.Subject, DateTimeOffset.MinValue, true);
+    }
+
+    /// <summary>
     /// ポイントがコミット列上のどこにあるかを算出する。merge-base を 0、コミット列のコミットを古い順に 1 から、最新を最後とする。
+    /// 以前の Head はどのポイントより前（-1）とする。範囲の始まりにだけ選べるので、終わりはどれでも選べる。
     /// </summary>
     /// <param name="point">ポイント。</param>
     /// <param name="mergeBaseSha">merge-base のコミット SHA。</param>
     /// <param name="line">コミット列（新しい順）。</param>
-    /// <returns>位置。コミット列上になければ <see langword="null"/>。</returns>
-    private static int? FindPosition(RangePoint point, string mergeBaseSha, IReadOnlyList<LineCommit> line) {
+    /// <param name="previousHeads">以前の Head。</param>
+    /// <returns>位置。コミット列上になく、取得できる以前の Head でもなければ <see langword="null"/>。</returns>
+    private static int? FindPosition(RangePoint point, string mergeBaseSha, IReadOnlyList<LineCommit> line, IReadOnlyList<PreviousHead> previousHeads) {
         switch (point.Kind) {
             case RangePointKind.MergeBase:
                 return 0;
             case RangePointKind.Latest:
                 return line.Count + 1;
+            case RangePointKind.PreviousHead:
+                return previousHeads.Any(previous => previous.IsAvailable && string.Equals(previous.Sha, point.Sha, StringComparison.Ordinal)) ? -1 : null;
             default:
                 if (string.Equals(point.Sha, mergeBaseSha, StringComparison.Ordinal)) {
                     return 0;
@@ -218,3 +303,11 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
         }
     }
 }
+
+/// <summary>以前の Head。rebase や force push で今のコミット列から外れた、記録済みの Head。</summary>
+/// <param name="Sha">コミット SHA。</param>
+/// <param name="ShortSha">短縮した SHA。</param>
+/// <param name="Subject">コミットメッセージの1行目。取得できなければ空。</param>
+/// <param name="RecordedAt">最後に記録した日時。</param>
+/// <param name="IsAvailable">コミットを取得できれば <see langword="true"/>。gc されていれば <see langword="false"/> で、範囲に選べない。</param>
+public sealed record PreviousHead(string Sha, string ShortSha, string Subject, DateTimeOffset RecordedAt, bool IsAvailable);

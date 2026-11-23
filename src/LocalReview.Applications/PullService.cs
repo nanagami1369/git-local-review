@@ -82,14 +82,22 @@ public sealed class PullService(
             throw new ReviewException("Base と Head に同じブランチは指定できません。");
         }
         var git = _gitFactory.Open(location.CommonDirectory);
-        if (await ResolveLocalBranchAsync(git, head, cancellationToken) is null) {
-            throw new ReviewException($"Head のブランチ「{head}」が見つかりません。Head にはローカルのブランチを指定してください。");
-        }
-        await EnsureBaseExistsAsync(git, baseBranch, cancellationToken);
+        var headSha = await ResolveLocalBranchAsync(git, head, cancellationToken)
+            ?? throw new ReviewException($"Head のブランチ「{head}」が見つかりません。Head にはローカルのブランチを指定してください。");
+        var baseSha = await EnsureBaseExistsAsync(git, baseBranch, cancellationToken);
+        var mergeBase = await git.FindMergeBaseAsync(headSha, baseSha, cancellationToken);
 
         var draft = new PullDraft(location.Key, location.CommonDirectory, location.WorkTreeRoot, title, body, baseBranch, head);
         var now = _timeProvider.GetUtcNow();
-        var result = await _store.UpdateAsync(book => book.Create(draft, now), cancellationToken);
+        var result = await _store.UpdateAsync(book => {
+            var (created, creation) = book.Create(draft, now);
+            // 起票した時点の Head を最初の記録にする。共通の履歴がなければ差分も出せないので記録しない。
+            if (creation.Pull is null || mergeBase is null) {
+                return (created, creation);
+            }
+            var (recorded, pull) = created.RecordHead(creation.Pull.Id, new HeadRecord(headSha, mergeBase, now))!.Value;
+            return (recorded, creation with { Pull = pull });
+        }, cancellationToken);
         if (result.Pull is not null) {
             _notifier.PullChanged(result.Pull.Id);
         }
@@ -218,6 +226,18 @@ public sealed class PullService(
             cancellationToken);
     }
 
+    /// <summary>Head のコミットを記録する。前回の記録と同じコミットなら記録しない。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="record">記録する Head。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>記録した後の PR。</returns>
+    /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
+    public async Task<PullRequest> RecordHeadAsync(string pullId, HeadRecord record, CancellationToken cancellationToken) {
+        return await _store.UpdateAsync(
+            book => book.RecordHead(pullId, record) ?? throw new PullNotFoundException(pullId),
+            cancellationToken);
+    }
+
     /// <summary>ローカルのブランチをコミットの SHA に解決する。</summary>
     /// <param name="git">git の操作。</param>
     /// <param name="branch">ブランチ名。</param>
@@ -241,12 +261,11 @@ public sealed class PullService(
     /// <param name="git">git の操作。</param>
     /// <param name="branch">ブランチ名。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>検証の完了を表すタスク。</returns>
+    /// <returns>Base の先頭のコミット SHA。</returns>
     /// <exception cref="ReviewException">ブランチがないとき。</exception>
-    private static async Task EnsureBaseExistsAsync(IGitRepository git, string branch, CancellationToken cancellationToken) {
-        if (branch.Length == 0 || await ResolveBaseBranchAsync(git, branch, cancellationToken) is null) {
-            throw new ReviewException($"Base のブランチ「{branch}」が見つかりません。ローカルのブランチか、リモート追跡ブランチ（origin/main など）を指定してください。");
-        }
+    private static async Task<string> EnsureBaseExistsAsync(IGitRepository git, string branch, CancellationToken cancellationToken) {
+        var sha = branch.Length == 0 ? null : await ResolveBaseBranchAsync(git, branch, cancellationToken);
+        return sha ?? throw new ReviewException($"Base のブランチ「{branch}」が見つかりません。ローカルのブランチか、リモート追跡ブランチ（origin/main など）を指定してください。");
     }
 
     /// <summary>タイトルの前後の空白を除き、空や複数行、長すぎるタイトルを拒否する。</summary>

@@ -74,6 +74,13 @@ public sealed class GitRepository(string directory) : IGitRepository {
     }
 
     /// <inheritdoc/>
+    public async Task<bool> IsAncestorAsync(string ancestor, string descendant, CancellationToken cancellationToken) {
+        // 終了コード 0 は祖先、1 は祖先でない。それ以外（コミットがないなど）も祖先でないものとして扱う。
+        var result = await RunAsync(["merge-base", "--is-ancestor", "--end-of-options", ancestor, descendant], cancellationToken);
+        return result.Succeeded;
+    }
+
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<LineCommit>> ListLineAsync(string mergeBaseSha, string headSha, int limit, CancellationToken cancellationToken) {
         var output = await RunCheckedAsync(
             ["log", "--first-parent", CommitFormat, $"-n{limit}", $"{mergeBaseSha}..{headSha}", "--"],

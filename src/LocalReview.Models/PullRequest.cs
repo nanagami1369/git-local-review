@@ -23,6 +23,7 @@ public enum PullState {
 /// <param name="UpdatedAt">最後に更新した日時。一覧の並び順に使う。</param>
 /// <param name="Selection">範囲セレクターの選択。<see langword="null"/> ならデフォルト。</param>
 /// <param name="StateChanges">状態の変化の履歴。古い順。<see langword="null"/> なら変化なし。</param>
+/// <param name="HeadRecords">サーバーが見た Head のコミットの記録。古い順。<see langword="null"/> なら記録なし。</param>
 public sealed record PullRequest(
     string Id,
     string RepositoryKey,
@@ -36,7 +37,14 @@ public sealed record PullRequest(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     ReviewSelection? Selection,
-    IReadOnlyList<PullStateChange>? StateChanges = null);
+    IReadOnlyList<PullStateChange>? StateChanges = null,
+    IReadOnlyList<HeadRecord>? HeadRecords = null);
+
+/// <summary>サーバーが見た Head のコミット。rebase や force push で今のコミット列から外れたものが「以前の Head」になる。</summary>
+/// <param name="Sha">Head のコミット SHA。</param>
+/// <param name="MergeBase">そのときの Base との merge-base の SHA。</param>
+/// <param name="RecordedAt">記録した日時。</param>
+public sealed record HeadRecord(string Sha, string MergeBase, DateTimeOffset RecordedAt);
 
 /// <summary>PR の状態の変化。アーカイブとアーカイブからの戻し。</summary>
 /// <param name="State">変化した後の状態。</param>
@@ -169,6 +177,29 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
                 ? pull with { StateChanges = pull.StateChanges.Select(change => change with { DeliveredToAgent = true }).ToList() }
                 : pull).ToList(),
         };
+    }
+
+    /// <summary>1つの PR について残す Head の記録の上限。古いものから消す。</summary>
+    public const int MaxHeadRecords = 50;
+
+    /// <summary>
+    /// Head のコミットを記録する。前回の記録と同じコミットなら記録しない。記録は <see cref="MaxHeadRecords"/> 件まで残す。
+    /// </summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="record">記録する Head。</param>
+    /// <returns>更新後の一覧と、記録した後の PR。PR がなければ <see langword="null"/>。</returns>
+    public (PullBook Book, PullRequest Pull)? RecordHead(string pullId, HeadRecord record) {
+        var current = Find(pullId);
+        if (current is null) {
+            return null;
+        }
+        if (string.Equals(current.HeadRecords?.LastOrDefault()?.Sha, record.Sha, StringComparison.Ordinal)) {
+            return (this, current);
+        }
+        return Replace(pullId, pull => pull with {
+            UpdatedAt = record.RecordedAt,
+            HeadRecords = [.. (pull.HeadRecords ?? []).TakeLast(MaxHeadRecords - 1), record],
+        });
     }
 
     /// <summary>1つの PR を置き換える。</summary>

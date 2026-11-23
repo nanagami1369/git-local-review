@@ -51,7 +51,11 @@ internal sealed class SampleRepository : IRepositoryLocator, IGitRepositoryFacto
 
     public const string WorkTreeRoot = @"C:\repo";
 
-    private static readonly string[] History = ["C3", "C2", "C1", "M1", "M0"];
+    /// <summary>Head から first-parent で辿った履歴。rebase を表すときは差し替える。</summary>
+    public List<string> History { get; set; } = ["C3", "C2", "C1", "M1", "M0"];
+
+    /// <summary>リポジトリにあるコミット。gc されたコミットを表すときは含めない。</summary>
+    public HashSet<string> Commits { get; } = new(["C3", "C2", "C1", "M2", "M1", "M0"], StringComparer.Ordinal);
 
     public Dictionary<string, string> Refs { get; } = new(StringComparer.Ordinal) {
         ["refs/heads/my-branch"] = "C3",
@@ -85,7 +89,7 @@ internal sealed class SampleRepository : IRepositoryLocator, IGitRepositoryFacto
     }
 
     public Task<string?> ResolveCommitAsync(string revision, CancellationToken cancellationToken) {
-        return Task.FromResult(Refs.GetValueOrDefault(revision));
+        return Task.FromResult(Refs.GetValueOrDefault(revision) ?? (Commits.Contains(revision) ? revision : null));
     }
 
     public Task<string?> FindMergeBaseAsync(string left, string right, CancellationToken cancellationToken) {
@@ -94,6 +98,10 @@ internal sealed class SampleRepository : IRepositoryLocator, IGitRepositoryFacto
             "C1" => "C1",
             _ => null,
         });
+    }
+
+    public Task<bool> IsAncestorAsync(string ancestor, string descendant, CancellationToken cancellationToken) {
+        return Task.FromResult(History.SkipWhile(sha => sha != descendant).Contains(ancestor));
     }
 
     public Task<IReadOnlyList<LineCommit>> ListLineAsync(string mergeBaseSha, string headSha, int limit, CancellationToken cancellationToken) {

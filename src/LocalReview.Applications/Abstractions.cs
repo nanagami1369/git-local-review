@@ -56,6 +56,13 @@ public interface IGitRepository {
     /// <returns>merge-base の SHA。共通の祖先がなければ <see langword="null"/>。</returns>
     Task<string?> FindMergeBaseAsync(string left, string right, CancellationToken cancellationToken);
 
+    /// <summary>1つ目のコミットが2つ目のコミットの祖先（または同じコミット）か判定する。</summary>
+    /// <param name="ancestor">祖先かどうかを調べるコミット SHA。</param>
+    /// <param name="descendant">子孫の側のコミット SHA。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>祖先なら <see langword="true"/>。</returns>
+    Task<bool> IsAncestorAsync(string ancestor, string descendant, CancellationToken cancellationToken);
+
     /// <summary>
     /// Head のコミットから merge-base まで、first-parent で辿ったコミット列を取得する。新しい順に並び、merge-base そのものは含めない。
     /// </summary>

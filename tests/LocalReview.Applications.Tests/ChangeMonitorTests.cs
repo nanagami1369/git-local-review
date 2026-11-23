@@ -200,6 +200,10 @@ public sealed class ChangeMonitorTests {
             throw new NotSupportedException();
         }
 
+        public Task<bool> IsAncestorAsync(string ancestor, string descendant, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
+        }
+
         public Task<IReadOnlyList<LineCommit>> ListLineAsync(string mergeBaseSha, string headSha, int limit, CancellationToken cancellationToken) {
             throw new NotSupportedException();
         }

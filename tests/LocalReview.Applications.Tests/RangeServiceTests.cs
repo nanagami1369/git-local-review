@@ -138,6 +138,76 @@ public sealed class RangeServiceTests {
         await Assert.ThrowsAsync<ReviewException>(() => service.GetCurrentAsync(pull, Token));
     }
 
+    [Fact]
+    public async Task 解決するとHeadを記録し同じHeadなら記録を増やさない() {
+        var (service, _, pull, store) = Create();
+
+        await service.GetCurrentAsync(pull, Token);
+        await service.GetCurrentAsync(Saved(store, pull.Id), Token);
+
+        var record = Assert.Single(Saved(store, pull.Id).HeadRecords!);
+        Assert.Equal(("C3", "M1"), (record.Sha, record.MergeBase));
+    }
+
+    [Fact]
+    public async Task rebaseで外れたHeadは以前のHeadとして変更前に選べる() {
+        var (service, repository, pull, store) = Create();
+        await service.GetCurrentAsync(pull, Token);
+        Rebase(repository);
+
+        var range = await service.GetCurrentAsync(Saved(store, pull.Id), Token);
+        var previous = Assert.Single(range.PreviousHeads);
+        var changed = await service.ChangeAsync(pull.Id, new ReviewSelection(RangePoint.PreviousHead("C3"), RangePoint.Latest), Token);
+
+        Assert.Equal(("C3", true), (previous.Sha, previous.IsAvailable));
+        Assert.Equal("C3", changed.FromSha);
+        Assert.Null(changed.ToSha);
+    }
+
+    [Fact]
+    public async Task コミットを積んだだけなら以前のHeadにしない() {
+        var (service, repository, pull, store) = Create();
+        repository.Refs["refs/heads/my-branch"] = "C2";
+        repository.History = ["C2", "C1", "M1", "M0"];
+        await service.GetCurrentAsync(pull, Token);
+        repository.Refs["refs/heads/my-branch"] = "C3";
+        repository.History = ["C3", "C2", "C1", "M1", "M0"];
+
+        var range = await service.GetCurrentAsync(Saved(store, pull.Id), Token);
+
+        Assert.Empty(range.PreviousHeads);
+        Assert.Equal(2, Saved(store, pull.Id).HeadRecords!.Count);
+    }
+
+    [Fact]
+    public async Task gcされた以前のHeadは選べない() {
+        var (service, repository, pull, store) = Create();
+        await service.GetCurrentAsync(pull, Token);
+        Rebase(repository);
+        repository.Commits.Remove("C3");
+
+        var range = await service.GetCurrentAsync(Saved(store, pull.Id), Token);
+
+        Assert.False(Assert.Single(range.PreviousHeads).IsAvailable);
+        await Assert.ThrowsAsync<ReviewException>(() =>
+            service.ChangeAsync(pull.Id, new ReviewSelection(RangePoint.PreviousHead("C3"), RangePoint.Latest), Token));
+    }
+
+    [Fact]
+    public async Task 終わりに以前のHeadは選べない() {
+        var (service, _, pull, _) = Create();
+
+        await Assert.ThrowsAsync<ReviewException>(() =>
+            service.ChangeAsync(pull.Id, new ReviewSelection(RangePoint.MergeBase, RangePoint.PreviousHead("C3")), Token));
+    }
+
+    /// <summary>my-branch を main の M1 の上で作り直し、R1 → R2 にする（C1〜C3 は今のコミット列から外れる）。</summary>
+    private static void Rebase(SampleRepository repository) {
+        repository.Refs["refs/heads/my-branch"] = "R2";
+        repository.History = ["R2", "R1", "M1", "M0"];
+        repository.Commits.UnionWith(["R2", "R1"]);
+    }
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     private static (RangeService Service, SampleRepository Repository, PullRequest Pull, MemoryBookStore<PullBook> Store) Create(
@@ -148,7 +218,7 @@ public sealed class RangeServiceTests {
             "タイトル", "", baseBranch, "my-branch", PullState.Active, FixedTimeProvider.Now, FixedTimeProvider.Now, selection);
         var store = new MemoryBookStore<PullBook>(new PullBook(1, [pull]));
         var pullService = TestServices.CreatePullService(store, repository, new RecordingNotifier());
-        var service = new RangeService(repository, repository, pullService);
+        var service = new RangeService(repository, repository, pullService, new FixedTimeProvider());
         return (service, repository, pull, store);
     }
 

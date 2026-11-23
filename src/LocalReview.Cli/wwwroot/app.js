@@ -129,6 +129,8 @@ function positionOf(point) {
   const points = linePoints();
   if (point.kind === "MergeBase") { return 0; }
   if (point.kind === "Latest") { return points.length - 1; }
+  // 以前の Head はどのポイントより前に置く。範囲の始まりにだけ選べる。
+  if (point.kind === "PreviousHead") { return -1; }
   const index = points.findIndex((item) => item.point.kind === "Commit" && item.point.sha === point.sha);
   return index < 0 ? 0 : index;
 }
@@ -144,7 +146,7 @@ function renderPoint(container, item) {
   text.className = "point-text";
   text.textContent = pointLabel(item);
   container.replaceChildren(text);
-  const badgeText = item.isMergeBase ? "分岐点" : item.isLatest && !item.isWorkingTree ? "最新" : null;
+  const badgeText = item.isMergeBase ? "分岐点" : item.isPreviousHead ? "以前の Head" : item.isLatest && !item.isWorkingTree ? "最新" : null;
   if (badgeText) {
     const badge = document.createElement("span");
     badge.className = "merge-base-badge";
@@ -154,7 +156,22 @@ function renderPoint(container, item) {
 }
 
 function currentFromItem() {
-  return linePoints()[positionOf(state.range.selection.from)];
+  const from = state.range.selection.from;
+  if (from.kind === "PreviousHead") {
+    return previousHeadItems().find((item) => item.point.sha === from.sha) ?? linePoints()[0];
+  }
+  return linePoints()[positionOf(from)];
+}
+
+/** 以前の Head（rebase や force push で今のコミット列から外れた Head）を、範囲の始まりの候補にする。新しい順。 */
+function previousHeadItems() {
+  return (state.range?.previousHeads ?? []).map((previous) => ({
+    point: { kind: "PreviousHead", sha: previous.sha },
+    commit: { sha: previous.sha, shortSha: previous.shortSha, subject: previous.isAvailable ? previous.subject : "（取得できません）", labels: [] },
+    isPreviousHead: true,
+    isAvailable: previous.isAvailable,
+    recordedAt: previous.recordedAt,
+  }));
 }
 
 function currentToItem() {
@@ -316,6 +333,25 @@ function renderRangeOptions(end, popover) {
   }
   if (state.range.isLineTruncated) {
     list.append(createNote(`コミット列が長いため、新しい方から ${state.range.line.length} 件だけ表示しています。`));
+  }
+  const previousHeads = previousHeadItems();
+  if (end === "from" && previousHeads.length > 0) {
+    list.append(createNote("以前の Head（rebase や force push で今のコミット列から外れたもの）"));
+    for (const item of previousHeads) {
+      list.append(createOption({
+        title: pointLabel(item),
+        meta: item.isAvailable
+          ? `${formatDate(item.recordedAt)} に記録。Base 側の変更を取り込んでいれば、それも差分に入る`
+          : "コミットが gc されたため、選べません",
+        chips: ["以前の Head"],
+        disabled: !item.isAvailable,
+        current: fromPosition === -1 && state.range.selection.from.sha === item.point.sha,
+        onChoose: () => {
+          popover.close();
+          changeSelection({ from: item.point, to: { kind: "Latest" } });
+        },
+      }));
+    }
   }
 }
 
