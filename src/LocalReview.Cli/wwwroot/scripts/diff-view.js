@@ -51,7 +51,10 @@ export function createDiffView() {
   /** 行番号の列の幅（px）。CSS のトークン --line-number-width から読む。 */
   const lineNumberWidth = readPixelToken("--line-number-width");
 
+  /** 選んでいる表示。 */
   let mode = VIEW_MODES.split;
+  /** 今描いている表示。選んでいる表示がこのファイルを描けなければ、代わりの表示（resolve の戻り値）になる。 */
+  let shown = mode;
   let isFolding = true;
   let split = DEFAULT_SPLIT;
   /** 表示中のファイル（/file のレスポンス）と、表のヘッダーに出す [変更前, 変更後] のポイント。 */
@@ -79,7 +82,7 @@ export function createDiffView() {
    */
   const frameObserver = new ResizeObserver(() => {
     applySplit();
-    changeMap.render(mode.showsChangeMap);
+    changeMap.render(shown.showsChangeMap);
   });
 
   /** 変更前と変更後の境目に置くハンドル。位置は CSS の --diff-split で決まる。 */
@@ -115,20 +118,20 @@ export function createDiffView() {
     const tr = document.createElement("tr");
     tr.className = "diff-gap";
     const td = document.createElement("td");
-    td.colSpan = mode.columns.length;
+    td.colSpan = shown.columns.length;
     td.textContent = "⋯";
     tr.append(td);
     return tr;
   };
 
-  const createRow = (row, highlighted) => record(row.isGap ? createGapRow() : mode.createRow(row, highlighted), row);
+  const createRow = (row, highlighted) => record(row.isGap ? createGapRow() : shown.createRow(row, highlighted), row);
 
   /** 省略した区間の行。ボタンでその区間だけ広げる。 */
   const createFoldRow = (folded, highlighted) => {
     const tr = document.createElement("tr");
     tr.className = "diff-fold";
     const td = document.createElement("td");
-    td.colSpan = mode.columns.length;
+    td.colSpan = shown.columns.length;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "diff-fold-expand";
@@ -149,7 +152,7 @@ export function createDiffView() {
     const table = document.createElement("table");
     table.className = "diff-table";
     const colgroup = document.createElement("colgroup");
-    for (const css of mode.columns) {
+    for (const css of shown.columns) {
       const col = document.createElement("col");
       col.className = css;
       colgroup.append(col);
@@ -157,7 +160,7 @@ export function createDiffView() {
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
     headRow.className = "side-header";
-    for (const item of mode.headerItems(sides)) {
+    for (const item of shown.headerItems(sides)) {
       const th = document.createElement("th");
       th.colSpan = 2;
       renderPoint(th, item);
@@ -166,8 +169,8 @@ export function createDiffView() {
     thead.append(headRow);
 
     const tbody = document.createElement("tbody");
-    const rows = file.rows.filter(mode.includes);
-    const segments = isFolding && mode.canFold ? foldRows(rows) : [{ rows }];
+    const rows = file.rows.filter(shown.includes);
+    const segments = isFolding && shown.canFold ? foldRows(rows) : [{ rows }];
     for (const segment of segments) {
       if (segment.folded) {
         tbody.append(createFoldRow(segment.folded, highlighted));
@@ -180,6 +183,7 @@ export function createDiffView() {
   };
 
   const draw = () => {
+    shown = mode.resolve?.(file) ?? mode;
     const change = file.change;
     const fragment = document.createDocumentFragment();
     fragment.append(createFileHeader(change));
@@ -190,27 +194,27 @@ export function createDiffView() {
       fragment.append(notice);
     }
     elementOfRow = new Map();
-    const unavailable = mode.unavailableMessage(file);
+    const unavailable = shown.unavailableMessage(file);
     if (file.isBinary) {
       fragment.append(createMessage("バイナリファイルのため、差分は表示しません。"));
     } else if (file.rows.length === 0) {
       fragment.append(createMessage("行の変更はありません。"));
     } else if (unavailable) {
       fragment.append(createMessage(unavailable));
-    } else if (mode.createContent) {
+    } else if (shown.createContent) {
       frameObserver.disconnect();
-      fragment.append(mode.createContent(file, sides, record));
+      fragment.append(shown.createContent(file, sides, record));
     } else {
       const frame = document.createElement("div");
       frame.className = "diff-table-frame";
       frame.append(createTable(highlightView(file)));
-      if (mode.hasSplitResizer) { frame.append(createSplitResizer()); }
+      if (shown.hasSplitResizer) { frame.append(createSplitResizer()); }
       frameObserver.disconnect();
       frameObserver.observe(frame);
       fragment.append(frame);
     }
     view.replaceChildren(fragment);
-    changeMap.render(mode.showsChangeMap);
+    changeMap.render(shown.showsChangeMap);
   };
 
   /**
@@ -222,7 +226,7 @@ export function createDiffView() {
     const top = view.getBoundingClientRect().top + (header?.offsetHeight ?? 0);
     let found = null;
     // 文書の順に見るので、見つけた要素の子孫はその直後に続く。
-    for (const element of view.querySelectorAll(mode.anchorSelector)) {
+    for (const element of view.querySelectorAll(shown.anchorSelector)) {
       if (element.getBoundingClientRect().bottom <= top) { continue; }
       if (found && !found.contains(element)) { break; }
       if (rowOfElement.has(element)) { found = element; }

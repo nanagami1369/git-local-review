@@ -8,6 +8,7 @@
 // - hasSplitResizer: 左右の幅を変えるハンドルを置くか
 // - unavailableMessage(file): このファイル（/file のレスポンス）を表示できないときの説明。表示できるなら null
 // - anchorSelector: 表示を切り替えるときに位置を合わせる要素のセレクター
+// - resolve(file): （省略可）このファイルを描く表示。描けないファイルは代わりの表示を返す
 // 表で表示するもの:
 // - includes(row): その行を表示するか
 // - createRow(row, highlighted): 行（tr）を作る。highlighted は highlightView の戻り値（ハイライトしないファイルは null）
@@ -135,18 +136,20 @@ export const VIEW_MODES = {
     includes: (row) => row.isGap || Boolean(row.right),
     createRow: createAfterRow,
   },
-  /** 変更後のファイルをレンダリングしたもの。今は Markdown だけ。差分の情報は出さない。 */
+  /**
+   * 変更後のファイルをレンダリングしたもの。今は Markdown だけ。差分の情報は出さない。
+   * レンダリングできないファイル（Markdown 以外、削除されたもの、大きくて一部しか読み込んでいないもの）は「変更後」で描く。
+   */
   preview: {
     canFold: false,
     showsChangeMap: false,
     hasSplitResizer: false,
-    unavailableMessage: (file) => {
-      if (file.change.kind === "Deleted") { return DELETED_MESSAGE; }
-      if (!isMarkdown(file.change.path)) { return "プレビューできるのは Markdown のファイル（.md / .markdown）だけです。"; }
-      if (file.isPartial) { return "ファイルが大きく、一部しか読み込んでいないため、プレビューできません。"; }
-      return null;
-    },
+    unavailableMessage: () => null,
     anchorSelector: ".markdown-document [data-source-start]",
+    resolve: (file) => {
+      const canRender = isMarkdown(file.change.path) && file.change.kind !== "Deleted" && !file.isPartial;
+      return canRender ? VIEW_MODES.preview : VIEW_MODES.after;
+    },
     createContent: createPreview,
   },
 };

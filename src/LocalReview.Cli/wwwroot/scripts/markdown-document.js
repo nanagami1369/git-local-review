@@ -1,4 +1,4 @@
-// Markdown のファイルのレンダリング（プレビュー）。
+// Markdown のレンダリング（PR の Description と、差分ビューのプレビュー）。
 //
 // 解釈は markdown-it（CommonMark と表・取り消し線）に任せ、HTML のタグは解釈しない（html: false で文字として出る）。
 // markdown-it が返す HTML はそのまま DOM に入れない。DOMParser で読み（スクリプトは動かない）、
