@@ -1,15 +1,15 @@
-/* シンタックスハイライト（差分のコードと、Markdown のプレビューのコードブロック）。クラス名は highlight.js のスコープ名。色はトークンの --syntax-* で決める */
+/* シンタックスハイライト。クラス名は highlight.js のスコープ名。色はトークンの --syntax-* で決める */
 
-:is(.code-cell, .markdown-document pre) .hljs-keyword, :is(.code-cell, .markdown-document pre) .hljs-doctag, :is(.code-cell, .markdown-document pre) .hljs-template-tag,
-:is(.code-cell, .markdown-document pre) .hljs-selector-tag, :is(.code-cell, .markdown-document pre) .hljs-meta .hljs-keyword { color: var(--syntax-keyword); }
-:is(.code-cell, .markdown-document pre) .hljs-title, :is(.code-cell, .markdown-document pre) .hljs-section { color: var(--syntax-function); }
-:is(.code-cell, .markdown-document pre) .hljs-title.class_, :is(.code-cell, .markdown-document pre) .hljs-type, :is(.code-cell, .markdown-document pre) .hljs-built_in,
-:is(.code-cell, .markdown-document pre) .hljs-meta, :is(.code-cell, .markdown-document pre) .hljs-selector-pseudo { color: var(--syntax-type); }
-:is(.code-cell, .markdown-document pre) .hljs-string, :is(.code-cell, .markdown-document pre) .hljs-regexp, :is(.code-cell, .markdown-document pre) .hljs-meta .hljs-string { color: var(--syntax-string); }
-:is(.code-cell, .markdown-document pre) .hljs-number, :is(.code-cell, .markdown-document pre) .hljs-literal, :is(.code-cell, .markdown-document pre) .hljs-attr, :is(.code-cell, .markdown-document pre) .hljs-attribute,
-:is(.code-cell, .markdown-document pre) .hljs-variable, :is(.code-cell, .markdown-document pre) .hljs-template-variable, :is(.code-cell, .markdown-document pre) .hljs-symbol,
-:is(.code-cell, .markdown-document pre) .hljs-selector-attr, :is(.code-cell, .markdown-document pre) .hljs-selector-class, :is(.code-cell, .markdown-document pre) .hljs-selector-id { color: var(--syntax-constant); }
-:is(.code-cell, .markdown-document pre) .hljs-name, :is(.code-cell, .markdown-document pre) .hljs-quote { color: var(--syntax-tag); }
-:is(.code-cell, .markdown-document pre) .hljs-comment { color: var(--syntax-comment); }
-:is(.code-cell, .markdown-document pre) .hljs-emphasis { font-style: italic; }
-:is(.code-cell, .markdown-document pre) .hljs-strong { font-weight: 600; }
+.code-cell .hljs-keyword, .code-cell .hljs-doctag, .code-cell .hljs-template-tag,
+.code-cell .hljs-selector-tag, .code-cell .hljs-meta .hljs-keyword { color: var(--syntax-keyword); }
+.code-cell .hljs-title, .code-cell .hljs-section { color: var(--syntax-function); }
+.code-cell .hljs-title.class_, .code-cell .hljs-type, .code-cell .hljs-built_in,
+.code-cell .hljs-meta, .code-cell .hljs-selector-pseudo { color: var(--syntax-type); }
+.code-cell .hljs-string, .code-cell .hljs-regexp, .code-cell .hljs-meta .hljs-string { color: var(--syntax-string); }
+.code-cell .hljs-number, .code-cell .hljs-literal, .code-cell .hljs-attr, .code-cell .hljs-attribute,
+.code-cell .hljs-variable, .code-cell .hljs-template-variable, .code-cell .hljs-symbol,
+.code-cell .hljs-selector-attr, .code-cell .hljs-selector-class, .code-cell .hljs-selector-id { color: var(--syntax-constant); }
+.code-cell .hljs-name, .code-cell .hljs-quote { color: var(--syntax-tag); }
+.code-cell .hljs-comment { color: var(--syntax-comment); }
+.code-cell .hljs-emphasis { font-style: italic; }
+.code-cell .hljs-strong { font-weight: 600; }

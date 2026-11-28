@@ -19,7 +19,6 @@
   <script src="/vendor/highlight.min.js" defer></script>
   <script src="/vendor/powershell.min.js" defer></script>
   <script src="/vendor/cshtml-razor.min.js" defer></script>
-  <script src="/vendor/markdown-it.min.js" defer></script>
   <script type="module" src="/scripts/main.js"></script>
 </head>
 <body>
@@ -58,7 +57,7 @@
     </header>
 
     <section class="overview" id="overview" role="tabpanel" aria-labelledby="overview-tab" hidden>
-      <article class="markdown-document" id="pull-body"></article>
+      <article class="pull-body" id="pull-body"></article>
     </section>
 
     <section class="files" id="files" role="tabpanel" aria-labelledby="files-tab" hidden>
@@ -85,7 +84,6 @@
         <div class="view-mode" role="radiogroup" aria-label="表示">
           <button type="button" class="view-mode-option" role="radio" data-mode="split" aria-checked="true" title="変更前と変更後を左右に並べる">左右</button>
           <button type="button" class="view-mode-option" role="radio" data-mode="after" aria-checked="false" title="変更後のファイルをそのまま表示する">変更後</button>
-          <button type="button" class="view-mode-option" role="radio" data-mode="preview" aria-checked="false" title="変更後の Markdown をレンダリングして表示する">プレビュー</button>
         </div>
         <button type="button" class="fold-toggle" id="fold-toggle" aria-pressed="true">省略</button>
         <span class="worktree-name" id="worktree-name"></span>

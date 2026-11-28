@@ -59,26 +59,6 @@ export function highlightView(view) {
   return result;
 }
 
-/**
- * コードブロックの文字をハイライトした DocumentFragment を返す。言語は highlight.js の名前か別名で、
- * 対応していなければ（ハイライトに失敗したときも）null。
- */
-export function highlightCode(text, languageName) {
-  if (typeof hljs === "undefined" || !languageName || !hljs.getLanguage(languageName)) { return null; }
-  if (text.length > HIGHLIGHT_MAX_LENGTH) { return null; }
-  try {
-    const fragment = document.createDocumentFragment();
-    highlightLines(text, languageName).forEach((line, index) => {
-      if (index > 0) { fragment.append("\n"); }
-      fragment.append(line);
-    });
-    return fragment;
-  } catch (error) {
-    console.warn("シンタックスハイライトに失敗しました", error);
-    return null;
-  }
-}
-
 /** 片側の行をまとめてハイライトする。失敗したら空の Map（色なしで表示する）。 */
 function highlightCells(cells, language) {
   const lines = new Map();

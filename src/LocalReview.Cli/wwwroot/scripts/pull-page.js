@@ -9,7 +9,7 @@ import { createDiffView } from "./diff-view.js";
 import { createFileList } from "./file-list.js";
 import { filesInTreeOrder } from "./file-tree-model.js";
 import { readPixelToken } from "./format.js";
-import { renderMarkdownDocument } from "./markdown-document.js";
+import { renderMarkdown } from "./markdown.js";
 import { showError } from "./notifications.js";
 import { pointLabel, sideItems } from "./range-points.js";
 import { createRangeSelector } from "./range-selector.js";
@@ -207,8 +207,8 @@ export async function initPullPage(pullId) {
       ? "アクティブに戻して、ステータスを変更できるようにする"
       : "見終わった PR をアーカイブする。読み取り専用になり、Claude Code に伝わる";
     document.getElementById("pull-body").replaceChildren(pull.body
-      ? renderMarkdownDocument(pull.body) ?? pull.body
-      : Object.assign(document.createElement("p"), { className: "markdown-empty", textContent: "Description はありません。" }));
+      ? renderMarkdown(pull.body)
+      : Object.assign(document.createElement("p"), { className: "pull-body-empty", textContent: "Description はありません。" }));
   };
 
   const loadPull = async () => {
