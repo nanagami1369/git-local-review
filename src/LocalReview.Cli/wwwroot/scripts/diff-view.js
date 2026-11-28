@@ -1,4 +1,4 @@
-// 差分ビュー。選んだファイルを、表示（左右 / 変更後）に応じて描く。省略、右端の帯、左右の幅の調整を中に持つ。
+// 差分ビュー。選んだファイルを、表示（左右 / 変更後 / プレビュー）に応じて描く。省略、右端の帯、左右の幅の調整を中に持つ。
 
 import { changeLabelOf, createChangeBadge, renderLineStats } from "./change-labels.js";
 import { createChangeMap } from "./change-map.js";
@@ -58,9 +58,9 @@ export function createDiffView() {
   let file = null;
   let sides = [];
 
-  /** 表の行（tr）から、その行が表す差分の行を引く。省略の行は、省略した最初の行を表す。 */
+  /** 表の行（tr）やプレビューのブロックから、それが表す差分の行を引く。省略の行は、省略した最初の行を表す。 */
   const rowOfElement = new WeakMap();
-  /** 差分の行から、それを表示している行（tr）を引く。省略した行は、省略の行を指す。 */
+  /** 差分の行から、それを表示している要素を引く。省略した行は、省略の行を指す。 */
   let elementOfRow = new Map();
 
   /** 左右の比率を CSS（ハンドルの位置）と、変更前のコードの列の幅に反映する。表の列幅には割合を含む calc() が効かないので px で決める。 */
@@ -103,10 +103,11 @@ export function createDiffView() {
     return handle;
   };
 
-  const record = (tr, row) => {
-    rowOfElement.set(tr, row);
-    elementOfRow.set(row, tr);
-    return tr;
+  /** 要素が差分の行を表示していることを記録する。representsRow が false なら、行から要素は引けるが、要素はその行を表さない（複数の行を占めるブロックの2行目以降）。 */
+  const record = (element, row, representsRow = true) => {
+    if (representsRow) { rowOfElement.set(element, row); }
+    elementOfRow.set(row, element);
+    return element;
   };
 
   /** サーバーが省いた区間（ファイルが大きいとき）の区切り。 */
@@ -165,7 +166,6 @@ export function createDiffView() {
     thead.append(headRow);
 
     const tbody = document.createElement("tbody");
-    elementOfRow = new Map();
     const rows = file.rows.filter(mode.includes);
     const segments = isFolding && mode.canFold ? foldRows(rows) : [{ rows }];
     for (const segment of segments) {
@@ -189,13 +189,17 @@ export function createDiffView() {
       notice.textContent = "ファイルが大きいため、変更箇所の周辺だけを表示しています。";
       fragment.append(notice);
     }
-    const unavailable = mode.unavailableMessage(change);
+    elementOfRow = new Map();
+    const unavailable = mode.unavailableMessage(file);
     if (file.isBinary) {
       fragment.append(createMessage("バイナリファイルのため、差分は表示しません。"));
     } else if (file.rows.length === 0) {
       fragment.append(createMessage("行の変更はありません。"));
     } else if (unavailable) {
       fragment.append(createMessage(unavailable));
+    } else if (mode.createContent) {
+      frameObserver.disconnect();
+      fragment.append(mode.createContent(file, sides, record));
     } else {
       const frame = document.createElement("div");
       frame.className = "diff-table-frame";
@@ -209,17 +213,24 @@ export function createDiffView() {
     changeMap.render(mode.showsChangeMap);
   };
 
-  /** 差分ビューの上端に見えている行（tr）を返す。 */
-  const topVisibleRow = () => {
+  /**
+   * 差分ビューの上端に見えている要素（表の行や、プレビューのブロック）を返す。
+   * 入れ子のブロック（箇条書きとその項目など）は、上端にかかっているいちばん内側のものを返す。
+   */
+  const topVisibleAnchor = () => {
     const header = view.querySelector(".file-header");
     const top = view.getBoundingClientRect().top + (header?.offsetHeight ?? 0);
-    for (const tr of view.querySelectorAll("tbody > tr")) {
-      if (tr.getBoundingClientRect().bottom > top) { return tr; }
+    let found = null;
+    // 文書の順に見るので、見つけた要素の子孫はその直後に続く。
+    for (const element of view.querySelectorAll(mode.anchorSelector)) {
+      if (element.getBoundingClientRect().bottom <= top) { continue; }
+      if (found && !found.contains(element)) { break; }
+      if (rowOfElement.has(element)) { found = element; }
     }
-    return null;
+    return found;
   };
 
-  /** 差分の行を表示している行（tr）を返す。表示していない行（変更後での削除行）なら、その後で最初に表示している行を返す。 */
+  /** 差分の行を表示している要素を返す。表示していない行（変更後での削除行）なら、その後で最初に表示している要素を返す。 */
   const elementOfRowOrNext = (row) => {
     const rows = file.rows;
     for (let i = rows.indexOf(row); i >= 0 && i < rows.length; i++) {
@@ -229,12 +240,16 @@ export function createDiffView() {
     return null;
   };
 
-  /** 描き直す。上端に見えていた行が、描き直した後も同じ高さに来るようにする。 */
-  const redrawKeepingTop = () => {
-    if (!file) { return; }
-    const anchor = topVisibleRow();
+  /** change（表示や省略の切り替え）を適用して描き直す。上端に見えていた行が、描き直した後も同じ高さに来るようにする。上端の行は、切り替える前の表示で探す。 */
+  const redrawKeepingTop = (change) => {
+    if (!file) {
+      change();
+      return;
+    }
+    const anchor = topVisibleAnchor();
     const anchorRow = anchor ? rowOfElement.get(anchor) : null;
     const offset = anchor ? anchor.getBoundingClientRect().top - view.getBoundingClientRect().top : 0;
+    change();
     draw();
     const target = anchorRow ? elementOfRowOrNext(anchorRow) : null;
     if (target) {
@@ -270,14 +285,12 @@ export function createDiffView() {
     /** 表示を変える。 */
     setMode(name) {
       if (VIEW_MODES[name] === mode) { return; }
-      mode = VIEW_MODES[name];
-      redrawKeepingTop();
+      redrawKeepingTop(() => { mode = VIEW_MODES[name]; });
     },
     /** 省略の On / Off を変える。今の表示で省略が効かなければ何もしない。 */
     setFolding(value) {
       if (!mode.canFold || isFolding === value) { return; }
-      isFolding = value;
-      redrawKeepingTop();
+      redrawKeepingTop(() => { isFolding = value; });
     },
   };
 }

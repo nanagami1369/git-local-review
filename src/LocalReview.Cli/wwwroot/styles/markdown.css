@@ -1,3 +1,5 @@
+/* Markdown の表示（PR の Description と、ファイルのプレビュー） */
+
 /* Description（Markdown を反映した本文） */
 
 .pull-body {
@@ -45,3 +47,118 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Markdown のファイルのプレビュー（差分ビューの「プレビュー」） */
+
+.markdown-preview-header {
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font: var(--font-size-small)/1.5 var(--font-ui);
+}
+
+.markdown-preview-header .merge-base-badge { margin-left: 6px; }
+
+.markdown-document {
+  max-width: 980px;
+  padding: 16px 24px 48px;
+  font-size: var(--font-size-reading);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.markdown-document > :first-child { margin-top: 0; }
+
+.markdown-document h1, .markdown-document h2, .markdown-document h3,
+.markdown-document h4, .markdown-document h5, .markdown-document h6 {
+  margin: 1.4em 0 0.5em;
+  line-height: 1.4;
+}
+
+.markdown-document h1, .markdown-document h2 {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.markdown-document h1 { font-size: 1.8em; }
+.markdown-document h2 { font-size: 1.45em; }
+.markdown-document h3 { font-size: 1.2em; }
+.markdown-document h4, .markdown-document h5, .markdown-document h6 { font-size: 1em; }
+
+.markdown-document p, .markdown-document ul, .markdown-document ol,
+.markdown-document blockquote, .markdown-document pre, .markdown-document table { margin: 0.7em 0; }
+
+.markdown-document ul, .markdown-document ol { padding-left: 1.8em; }
+.markdown-document li > ul, .markdown-document li > ol { margin: 0.2em 0; }
+
+.markdown-document blockquote {
+  padding: 0 1em;
+  border-left: 4px solid var(--border);
+  color: var(--text-muted);
+}
+
+.markdown-document hr {
+  margin: 1.5em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.markdown-document code {
+  padding: 1px 4px;
+  border-radius: var(--radius-small);
+  background: var(--surface-muted);
+  font-family: var(--font-code);
+  font-size: 0.9em;
+}
+
+.markdown-document pre {
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  font: var(--font-size-small)/1.5 var(--font-code);
+  tab-size: 4;
+  overflow-x: auto;
+}
+
+.markdown-document pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.markdown-document table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown-document th, .markdown-document td {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.markdown-document th {
+  background: var(--surface-muted);
+  font-weight: 600;
+}
+
+.markdown-document a { color: var(--accent); }
+
+/* 開けないリンク（相対パスなど）。リンクとは分かるが、押せないことが分かる色にする */
+.markdown-inactive-link {
+  color: var(--text-muted);
+  text-decoration: underline dotted;
+}
+
+/* 表示しない画像の代わりの文字 */
+.markdown-image {
+  padding: 0 4px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-small);
+  color: var(--text-muted);
+}
+
+.markdown-image::before { content: "画像: "; }
