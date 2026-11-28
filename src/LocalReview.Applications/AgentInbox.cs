@@ -3,26 +3,21 @@ using LocalReview.Models;
 namespace LocalReview.Applications;
 
 /// <summary>lr wait が受信した結果。</summary>
-/// <param name="IsBusy">待ち受けるリポジトリのどれかを、別の lr wait がすでに待ち受けていたなら <see langword="true"/>。このとき各イベントは空。</param>
-/// <param name="ThreadEvents">Claude に配信するスレッドのイベント。</param>
+/// <param name="IsBusy">待ち受けるリポジトリのどれかを、別の lr wait がすでに待ち受けていたなら <see langword="true"/>。このときイベントは空。</param>
 /// <param name="PullEvents">Claude に配信する PR の状態の変化。</param>
-public sealed record AgentWaitResult(bool IsBusy, IReadOnlyList<AgentEvent> ThreadEvents, IReadOnlyList<PullStateEvent> PullEvents);
+public sealed record AgentWaitResult(bool IsBusy, IReadOnlyList<PullStateEvent> PullEvents);
 
 /// <summary>
-/// Claude（lr wait）へユーザーのメッセージと PR の状態の変化を配信する。lr wait はリポジトリの集合を待ち受け、
+/// Claude（lr wait）へ PR の状態の変化（アーカイブ、アーカイブからの戻し）を配信する。lr wait はリポジトリの集合を待ち受け、
 /// 同じリポジトリを待ち受けられる lr wait は1つだけ。別のリポジトリなら、別の Claude Code のセッションが同時に待ち受けられる。
-/// 未配信のイベントがあればすぐに返し、なければユーザーが書き込むまで待つ。
+/// 未配信のイベントがあればすぐに返し、なければユーザーが状態を変えるまで待つ。
 /// </summary>
-/// <param name="threadStore">スレッドのストア。</param>
 /// <param name="pullStore">PR のストア。</param>
 /// <param name="notifier">UI への通知。</param>
 /// <param name="timeProvider">TimeProvider。</param>
-public sealed class AgentInbox(IBookStore<ThreadBook> threadStore, IBookStore<PullBook> pullStore, IReviewNotifier notifier, TimeProvider timeProvider) {
-    /// <summary>ユーザーの書き込みが来てから返すまでに待つ時間。続けて書かれたメッセージをまとめて配信するため。</summary>
+public sealed class AgentInbox(IBookStore<PullBook> pullStore, IReviewNotifier notifier, TimeProvider timeProvider) {
+    /// <summary>ユーザーの操作が来てから返すまでに待つ時間。続けて行われた操作をまとめて配信するため。</summary>
     public static readonly TimeSpan BatchDelay = TimeSpan.FromSeconds(1.5);
-
-    /// <summary>スレッドのストア。</summary>
-    private readonly IBookStore<ThreadBook> _threadStore = threadStore;
 
     /// <summary>PR のストア。</summary>
     private readonly IBookStore<PullBook> _pullStore = pullStore;
@@ -36,7 +31,7 @@ public sealed class AgentInbox(IBookStore<ThreadBook> threadStore, IBookStore<Pu
     /// <summary><see cref="_arrival"/> と <see cref="_waiting"/> のロック。</summary>
     private readonly Lock _gate = new();
 
-    /// <summary>ユーザーが書き込んだときに完了させる TaskCompletionSource。書き込みのたびに再生成する。</summary>
+    /// <summary>ユーザーが PR の状態を変えたときに完了させる TaskCompletionSource。変えるたびに再生成する。</summary>
     private TaskCompletionSource _arrival = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>待ち受け中の lr wait が待ち受けているリポジトリのキー。</summary>
@@ -59,7 +54,7 @@ public sealed class AgentInbox(IBookStore<ThreadBook> threadStore, IBookStore<Pu
         }
     }
 
-    /// <summary>ユーザーが書き込んだこと（メッセージ、スレッドの再開、PR の状態の変化）を、待ち受け中の lr wait に通知する。</summary>
+    /// <summary>ユーザーが PR の状態を変えたことを、待ち受け中の lr wait に通知する。</summary>
     public void NotifyArrival() {
         TaskCompletionSource arrived;
         lock (_gate) {
@@ -76,7 +71,7 @@ public sealed class AgentInbox(IBookStore<ThreadBook> threadStore, IBookStore<Pu
     public async Task<AgentWaitResult> WaitAsync(IReadOnlySet<string> repositoryKeys, CancellationToken cancellationToken) {
         lock (_gate) {
             if (_waiting.Overlaps(repositoryKeys)) {
-                return new AgentWaitResult(true, [], []);
+                return new AgentWaitResult(true, []);
             }
             _waiting.UnionWith(repositoryKeys);
         }
@@ -87,7 +82,7 @@ public sealed class AgentInbox(IBookStore<ThreadBook> threadStore, IBookStore<Pu
                 lock (_gate) {
                     arrival = _arrival.Task;
                 }
-                // 待ち始める前に来ていた書き込みを取りこぼさないよう、通知を受信する準備をしてから検証する。
+                // 待ち始める前に来ていた変化を取りこぼさないよう、通知を受信する準備をしてから検証する。
                 if (await HasUndeliveredAsync(repositoryKeys, cancellationToken)) {
                     await Task.Delay(BatchDelay, _timeProvider, cancellationToken);
                     return await CollectAsync(repositoryKeys, cancellationToken);
@@ -108,12 +103,7 @@ public sealed class AgentInbox(IBookStore<ThreadBook> threadStore, IBookStore<Pu
     /// <returns>未配信のイベントがあれば <see langword="true"/>。</returns>
     private async Task<bool> HasUndeliveredAsync(IReadOnlySet<string> repositoryKeys, CancellationToken cancellationToken) {
         var pulls = await _pullStore.LoadAsync(cancellationToken);
-        var pullIds = PullIdsIn(pulls, repositoryKeys);
-        if (pulls.CollectUndeliveredStateChanges(pullIds).Count > 0) {
-            return true;
-        }
-        var threads = await _threadStore.LoadAsync(cancellationToken);
-        return threads.CollectUndelivered().Any(item => pullIds.Contains(item.Thread.PullId));
+        return pulls.CollectUndeliveredStateChanges(PullIdsIn(pulls, repositoryKeys)).Count > 0;
     }
 
     /// <summary>リポジトリの集合の未配信のイベントを集め、配信したことにする。</summary>
@@ -125,16 +115,7 @@ public sealed class AgentInbox(IBookStore<ThreadBook> threadStore, IBookStore<Pu
             var collected = book.CollectUndeliveredStateChanges(PullIdsIn(book, repositoryKeys));
             return (book.MarkStateChangesDelivered(collected.Select(item => item.Pull.Id)), collected);
         }, cancellationToken);
-        var pullIds = PullIdsIn(await _pullStore.LoadAsync(cancellationToken), repositoryKeys);
-        var threadEvents = await _threadStore.UpdateAsync(book => {
-            var collected = book.CollectUndelivered().Where(item => pullIds.Contains(item.Thread.PullId)).ToList();
-            return (book.MarkDelivered(collected.Select(item => item.Thread.Id)), (IReadOnlyList<AgentEvent>)collected);
-        }, cancellationToken);
-        // UI のバッジを「未配信」から「対応中」に切り替えるため、配信したスレッドを通知する。
-        foreach (var thread in threadEvents.Select(item => item.Thread)) {
-            _notifier.ThreadsChanged(thread.PullId, thread.Path);
-        }
-        return new AgentWaitResult(false, threadEvents, pullEvents);
+        return new AgentWaitResult(false, pullEvents);
     }
 
     /// <summary>リポジトリの集合に属する PR の ID を集める。</summary>

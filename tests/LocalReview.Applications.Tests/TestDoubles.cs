@@ -27,9 +27,6 @@ internal sealed class RecordingNotifier : IReviewNotifier {
         ChangedPulls.Add(pullId);
     }
 
-    public void ThreadsChanged(string pullId, string path) {
-    }
-
     public void AgentWaitingChanged(IReadOnlyList<string> repositoryKeys) {
         WaitingChanges.Add(repositoryKeys);
     }
@@ -143,7 +140,7 @@ internal sealed class FixedTimeProvider : TimeProvider {
 internal static class TestServices {
     /// <summary>メモリー上のストアで PR サービスを作る。</summary>
     public static PullService CreatePullService(MemoryBookStore<PullBook> store, SampleRepository repository, RecordingNotifier notifier) {
-        var inbox = new AgentInbox(new MemoryBookStore<ThreadBook>(ThreadBook.Empty), store, notifier, new FixedTimeProvider());
+        var inbox = new AgentInbox(store, notifier, new FixedTimeProvider());
         return new PullService(store, repository, repository, inbox, notifier, new FixedTimeProvider());
     }
 }

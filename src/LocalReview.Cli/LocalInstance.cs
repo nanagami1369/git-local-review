@@ -169,20 +169,6 @@ public sealed class InstanceClient : IDisposable {
         return JsonSerializer.Deserialize(EnsureSuccess(reply), ApiJsonContext.Default.StatusResponse)!;
     }
 
-    /// <summary>スレッドを取得する。</summary>
-    /// <param name="directory">PR を指定しないときに、対象のリポジトリを決めるフォルダー。</param>
-    /// <param name="pullId">対象の PR の ID。<see langword="null"/> ならリポジトリのアクティブな PR すべて。</param>
-    /// <param name="awaitingOnly">Claude の返事を待っているスレッドだけにするなら <see langword="true"/>。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>サーバーのレスポンス。</returns>
-    public Task<ServerReply> GetThreadsAsync(string directory, string? pullId, bool awaitingOnly, CancellationToken cancellationToken) {
-        var query = $"?directory={Uri.EscapeDataString(directory)}&open={(awaitingOnly ? "true" : "false")}";
-        if (pullId is not null) {
-            query += $"&pull={Uri.EscapeDataString(pullId)}";
-        }
-        return SendAsync(HttpMethod.Get, $"/api/agent/threads{query}", null, RequestTimeout, cancellationToken);
-    }
-
     /// <summary>PR を起票する。</summary>
     /// <param name="request">起票のリクエスト。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
@@ -235,16 +221,6 @@ public sealed class InstanceClient : IDisposable {
     public Task<ServerReply> WaitAsync(IEnumerable<string> directories, CancellationToken cancellationToken) {
         var query = string.Join('&', directories.Select(directory => $"repo={Uri.EscapeDataString(directory)}"));
         return SendAsync(HttpMethod.Get, $"/api/agent/wait?{query}", null, Timeout.InfiniteTimeSpan, cancellationToken);
-    }
-
-    /// <summary>スレッドに Claude として返信する。</summary>
-    /// <param name="threadId">スレッドの ID。</param>
-    /// <param name="body">本文。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>サーバーのレスポンス。</returns>
-    public Task<ServerReply> ReplyAsync(string threadId, string body, CancellationToken cancellationToken) {
-        var content = JsonSerializer.Serialize(new MessageRequest(body), ApiJsonContext.Default.MessageRequest);
-        return SendAsync(HttpMethod.Post, $"/api/agent/threads/{Uri.EscapeDataString(threadId)}/reply", content, RequestTimeout, cancellationToken);
     }
 
     /// <summary>サーバーにシャットダウンをリクエストする。</summary>

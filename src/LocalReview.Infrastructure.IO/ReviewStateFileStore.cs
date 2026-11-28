@@ -104,6 +104,5 @@ public sealed class ReviewStateFileStore(AppDirectory directory) : IReviewStateS
     WriteIndented = true)]
 [JsonSerializable(typeof(ReviewStateDocument))]
 [JsonSerializable(typeof(InstanceInfo))]
-[JsonSerializable(typeof(ThreadBook))]
 [JsonSerializable(typeof(PullBook))]
 internal sealed partial class StoreJsonContext : JsonSerializerContext;

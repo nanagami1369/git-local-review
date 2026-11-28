@@ -1,12 +1,12 @@
 # LocalReview
 
-Claude Code の作業を、本番の PR（GitHub / Azure DevOps）に出す前に、PR と同じ形でブラウザでレビューするツール。行範囲に書いたコメントに Claude Code がスレッドで返信する。
+Claude Code の作業を、本番の PR（GitHub / Azure DevOps）に出す前に、PR と同じ形でブラウザでレビューするツール。見終わった PR をアーカイブすると Claude Code に伝わる。
 
 - Claude Code が Base と Head のブランチ、Title、Description を指定して PR を起票する
 - 複数のリポジトリや worktree の PR を、1つの一覧で受け取る
 - PR の差分をサイドバイサイドで見る。範囲は Head のコミット単位で選べる
 - ファイルごとにレビューのステータス（Unreviewed / Reviewed / Pending / Rejected）を付ける
-- 行範囲にコメントし、Claude Code とスレッドでやり取りする
+- 見終わった PR をアーカイブすると、待機中の Claude Code に伝わる
 - ファイルを保存すると、画面の差分が自動で更新される
 
 ## 必要なもの
@@ -41,17 +41,15 @@ pwsh -ExecutionPolicy Bypass -File scripts\install.ps1
 
 ## 使い方
 
-Claude Code に「PR 出して」「レビューしよう」と頼む。Claude Code が `lr pr create` で PR を起票し、`lr open` でレビュー画面を開き、`lr wait` でコメントを待ち受ける。
+Claude Code に「PR 出して」「レビューしよう」と頼む。Claude Code が `lr pr create` で PR を起票し、`lr open` でレビュー画面を開き、`lr wait` でアーカイブを待ち受ける。
 
 画面では次の操作をする。
 
 1. PR 一覧から PR を選ぶ
 2. 「概要」タブで Description を読む
 3. 「ファイル」タブで、左の一覧からファイルを選び、差分を見る。範囲（変更前 → 変更後）は Head のコミットから選べる
-4. 行番号をクリック（Shift+クリックやドラッグで範囲）して、コメントを書く
-5. Claude Code の返信を読み、返信するか「解決」を押す
-6. 一覧のマーカーから、ファイルのステータスを付ける
-7. 見終わったら「アーカイブ」を押す。アーカイブした PR は読み取り専用になり、Claude Code にも伝わる。「アーカイブから戻す」で戻せる
+4. 一覧のマーカーから、ファイルのステータスを付ける
+5. 見終わったら「アーカイブ」を押す。アーカイブした PR は読み取り専用になり、Claude Code にも伝わる。「アーカイブから戻す」で戻せる
 
 ステータスは自分の進み具合の記録で、Claude Code には渡さない。
 
@@ -67,9 +65,7 @@ Claude Code に「PR 出して」「レビューしよう」と頼む。Claude C
 | `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す |
 | `lr pr show <PR ID>` | PR の詳細を JSON で出す |
 | `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す |
-| `lr threads [<PR ID>] [--open]` | スレッドの一覧を JSON で出す。PR ID を省略すると、このリポジトリのアクティブな PR すべてが対象 |
-| `lr wait [--repo <フォルダー>,<フォルダー>...]` | 次のコメントかアーカイブが来るまで待ち、JSON で出す。`--repo` を省略すると今のリポジトリが対象 |
-| `lr reply <スレッドID> -m <本文>` | スレッドに返信する。本文は標準入力からも渡せる |
+| `lr wait [--repo <フォルダー>,<フォルダー>...]` | 次のアーカイブ（またはアーカイブからの戻し）が来るまで待ち、JSON で出す。`--repo` を省略すると今のリポジトリが対象 |
 
 サーバーはユーザーごとに1つ起動し、ブラウザも `lr wait` も接続していない状態が30分続くと自動で止まる。
 

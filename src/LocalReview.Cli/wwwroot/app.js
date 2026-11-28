@@ -1,10 +1,5 @@
 "use strict";
 
-/** 変更のない行が続くとき、変更箇所の前後に残す行数。 */
-const FOLD_CONTEXT = 3;
-/** これより長く変更のない行が続くときに折りたたむ。 */
-const FOLD_MIN_LINES = 8;
-
 const CHANGE_LABELS = {
   Added: { badge: "A", css: "is-added", text: "追加" },
   Deleted: { badge: "D", css: "is-deleted", text: "削除" },
@@ -32,7 +27,6 @@ const state = {
   range: null,
   files: [],
   statuses: {},
-  openThreads: {},
   selectedPath: null,
   lastFileJson: null,
   /** 最後に読み込んだ変更一覧（changes のレスポンス）の JSON。内容が変わったときだけ一覧を作り直すために使う。 */
@@ -41,20 +35,8 @@ const state = {
   refreshing: false,
   /** 再取得している最中に、次の変更イベントが届いたか。 */
   refreshQueued: false,
-  /** 表示中のファイルの差分とスレッド（file のレスポンス）。 */
-  view: null,
   /** 表示中のファイルのハイライト結果（highlightView の戻り値）。ハイライトしないファイルは null。 */
   highlightedLines: null,
-  /** 行範囲の選択。{ path, side: "old" | "new", anchor, start, end }。 */
-  selection: null,
-  /** 書きかけの本文。キーはコメント欄ごと（data-draft-key）。再描画しても消えないようにここに残す。 */
-  drafts: new Map(),
-  /** マーカーから個別に開いた解決済みスレッドの ID。 */
-  expandedThreads: new Set(),
-  /** 解決済みのスレッドをすべて表示するか（ファイルヘッダーのトグル）。 */
-  showResolved: false,
-  /** 次の描画で、メッセージ欄を最新まで送るスレッドの ID。ユーザーが返信した直後に使う。 */
-  scrollToLatest: new Set(),
   /** 差分を一度でも読み込んだか。「ファイル」タブを初めて開いたときに読み込む。 */
   filesLoaded: false,
   /** lr wait が待ち受けているリポジトリのキー。 */
@@ -760,15 +742,7 @@ function createFileRow(file, depth) {
   const stats = document.createElement("span");
   stats.className = "file-item-stats";
   renderStats(stats, file);
-
-  const threads = document.createElement("span");
-  threads.className = "file-item-threads";
-  const openThreads = state.openThreads[file.path] ?? 0;
-  if (openThreads > 0) {
-    threads.textContent = `💬${openThreads}`;
-    threads.title = `未解決のスレッド ${openThreads} 件`;
-  }
-  button.append(badge, name, threads, stats);
+  button.append(badge, name, stats);
   button.addEventListener("click", () => selectFile(file.path));
   li.className = "file-row";
   // ステータスマーカーは行のボタンの中に入れられない（ボタンの入れ子になる）ので、行の右端の余白に重ねる。
@@ -819,12 +793,12 @@ const highlightCache = new WeakMap();
  */
 function highlightView(view) {
   if (highlightCache.has(view)) { return highlightCache.get(view); }
-  const language = view.file.isBinary ? null : languageOf(view.file.change.path);
+  const language = view.isBinary ? null : languageOf(view.change.path);
   let result = null;
   if (language) {
     result = {};
     for (const side of ["old", "new"]) {
-      const cells = view.file.rows.filter((row) => !row.isGap).map((row) => row[SIDES[side].cell]).filter((cell) => cell);
+      const cells = view.rows.filter((row) => !row.isGap).map((row) => row[SIDES[side].cell]).filter((cell) => cell);
       result[side] = highlightCells(cells, language);
     }
   }
@@ -905,11 +879,7 @@ function createScopeSpan(classes) {
 
 // ---- 差分表示 ----
 
-const SIDES = { old: { api: "Old", label: "変更前", cell: "left" }, new: { api: "New", label: "変更後", cell: "right" } };
-
-function sideKey(apiSide) {
-  return apiSide === "Old" ? "old" : "new";
-}
+const SIDES = { old: { cell: "left" }, new: { cell: "right" } };
 
 function cellCss(cell) {
   if (!cell) { return "is-empty"; }
@@ -930,114 +900,15 @@ function createRow(row) {
     code.className = `code-cell ${position} ${css}`.trim();
     if (cell) {
       number.textContent = String(cell.number);
-      number.dataset.side = side;
-      number.dataset.line = String(cell.number);
-      if (!isReadOnly()) { number.classList.add("is-selectable"); }
       const highlighted = state.highlightedLines?.[side]?.get(cell.number);
       if (highlighted) {
         code.append(highlighted.cloneNode(true));
       } else {
         code.textContent = cell.text;
       }
-      const resolved = resolvedMarkers.get(`${side}:${cell.number}`);
-      if (resolved) { number.prepend(createResolvedMarker(resolved)); }
     }
     tr.append(number, code);
   }
-  return tr;
-}
-
-/** 非表示の解決済みスレッドを、行番号のキー（"new:12" など）ごとに持つ。createTable で作り直す。 */
-let resolvedMarkers = new Map();
-
-/** 非表示の解決済みスレッドがあることを示す行番号横のマーカー。クリックでその場に展開する。 */
-function createResolvedMarker(items) {
-  const marker = document.createElement("button");
-  marker.type = "button";
-  marker.className = "resolved-marker";
-  marker.textContent = "✓";
-  marker.title = `解決済みのスレッド ${items.map((item) => item.thread.id).join(", ")}（クリックで表示）`;
-  marker.addEventListener("click", (event) => {
-    event.stopPropagation();
-    items.forEach((item) => state.expandedThreads.add(item.thread.id));
-    rerenderFile();
-  });
-  return marker;
-}
-
-/** 解決済みのスレッドを表示するか。ヘッダーのトグルか、マーカーから個別に開いたときに表示する。 */
-function isThreadVisible(item) {
-  return !item.thread.resolved || state.showResolved || state.expandedThreads.has(item.thread.id);
-}
-
-/** 表示中のファイルを、スクロール位置と書きかけの欄を保ったまま再描画する。 */
-function rerenderFile() {
-  if (!state.view) { return; }
-  const scrollTop = elements.diffView.scrollTop;
-  rerenderKeepingFocus(() => renderFile(state.view));
-  elements.diffView.scrollTop = scrollTop;
-}
-
-/** 行に付いているスレッドのアンカーキー（"old:12" など）。 */
-function rowAnchorKeys(row) {
-  const keys = [];
-  if (row.left) { keys.push(`old:${row.left.number}`); }
-  if (row.right) { keys.push(`new:${row.right.number}`); }
-  return keys;
-}
-
-function isUnchanged(row) {
-  return !row.isGap && row.left?.kind === "Context" && row.right?.kind === "Context";
-}
-
-/**
- * 変更のない行が長く続く区間を折りたたみ、[{ rows } | { folded: rows }] の並びにする。
- * keep が true を返す行（スレッドや選択のある行）は折りたたまない。
- */
-function foldRows(rows, keep) {
-  const segments = [];
-  const foldable = (row) => isUnchanged(row) && !keep(row);
-  let index = 0;
-  while (index < rows.length) {
-    if (!foldable(rows[index])) {
-      segments.push({ rows: [rows[index]] });
-      index++;
-      continue;
-    }
-    let end = index;
-    while (end < rows.length && foldable(rows[end])) { end++; }
-    const run = rows.slice(index, end);
-    const keepBefore = index === 0 ? 0 : FOLD_CONTEXT;
-    const keepAfter = end === rows.length ? 0 : FOLD_CONTEXT;
-    if (run.length - keepBefore - keepAfter >= FOLD_MIN_LINES) {
-      segments.push({ rows: run.slice(0, keepBefore) });
-      segments.push({ folded: run.slice(keepBefore, run.length - keepAfter) });
-      segments.push({ rows: run.slice(run.length - keepAfter) });
-    } else {
-      segments.push({ rows: run });
-    }
-    index = end;
-  }
-  return segments;
-}
-
-function createFoldRow(folded) {
-  const tr = document.createElement("tr");
-  tr.className = "diff-fold";
-  const td = document.createElement("td");
-  td.colSpan = 4;
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "diff-fold-expand";
-  button.textContent = `⋯ 変更のない ${folded.length} 行を表示`;
-  button.addEventListener("click", () => {
-    const fragment = document.createDocumentFragment();
-    folded.forEach((row) => fragment.append(createRow(row)));
-    tr.replaceWith(fragment);
-    highlightSelection();
-  });
-  td.append(button);
-  tr.append(td);
   return tr;
 }
 
@@ -1051,22 +922,7 @@ function createGapRow() {
   return tr;
 }
 
-/** 左右の半分に分かれた行（スレッドやコメント欄を置く）。 */
-function createSplitRow(css, oldContent, newContent) {
-  const tr = document.createElement("tr");
-  tr.className = css;
-  for (const [content, position] of [[oldContent, "is-left"], [newContent, "is-right"]]) {
-    const td = document.createElement("td");
-    td.colSpan = 2;
-    td.className = `split-cell ${position}`;
-    if (content) { td.append(content); }
-    tr.append(td);
-  }
-  return tr;
-}
-
-function renderFile(view) {
-  const file = view.file;
+function renderFile(file) {
   const change = file.change;
   const label = CHANGE_LABELS[change.kind] ?? CHANGE_LABELS.Modified;
   const fragment = document.createDocumentFragment();
@@ -1087,17 +943,6 @@ function renderFile(view) {
     rename.textContent = `← ${change.oldPath}`;
     header.append(rename);
   }
-  const resolvedCount = view.threads.filter((item) => item.thread.resolved).length;
-  if (resolvedCount > 0) {
-    const toggle = createActionButton(state.showResolved ? `解決済み ${resolvedCount} 件を隠す` : `解決済み ${resolvedCount} 件を表示`, "resolved-toggle");
-    toggle.setAttribute("aria-pressed", String(state.showResolved));
-    toggle.addEventListener("click", () => {
-      state.showResolved = !state.showResolved;
-      state.expandedThreads.clear();
-      rerenderFile();
-    });
-    header.append(toggle);
-  }
   const stats = document.createElement("span");
   stats.className = "file-header-stats";
   renderStats(stats, change);
@@ -1111,40 +956,20 @@ function renderFile(view) {
     fragment.append(notice);
   }
 
-  const outdated = view.threads.filter((item) => item.isOutdated && isThreadVisible(item));
-  if (outdated.length > 0) {
-    fragment.append(createOutdatedSection(outdated));
-  }
-
   if (file.isBinary) {
     fragment.append(createMessage("バイナリファイルのため、差分は表示しません。"));
   } else if (file.rows.length === 0) {
     fragment.append(createMessage("行の変更はありません。"));
   } else {
-    state.highlightedLines = highlightView(view);
+    state.highlightedLines = highlightView(file);
     const frame = document.createElement("div");
     frame.className = "diff-table-frame";
-    frame.append(createTable(file.rows, view.threads.filter((item) => !item.isOutdated)), createDiffResizer());
+    frame.append(createTable(file.rows), createDiffResizer());
     diffFrameObserver.disconnect();
     diffFrameObserver.observe(frame);
     fragment.append(frame);
   }
   elements.diffView.replaceChildren(fragment);
-  placeCommentForm();
-  highlightSelection();
-}
-
-function createOutdatedSection(items) {
-  const section = document.createElement("section");
-  section.className = "outdated-threads";
-  const heading = document.createElement("h2");
-  heading.className = "outdated-threads-heading";
-  heading.textContent = `古いコードへのコメント（${items.length}）`;
-  const note = document.createElement("p");
-  note.className = "outdated-threads-note";
-  note.textContent = "コメントした行の内容が今の差分と違うため、ここにまとめています。";
-  section.append(heading, note, ...items.map((item) => createThreadBox(item)));
-  return section;
 }
 
 function createMessage(text) {
@@ -1154,7 +979,7 @@ function createMessage(text) {
   return p;
 }
 
-function createTable(rows, anchoredThreads) {
+function createTable(rows) {
   const table = document.createElement("table");
   table.className = "side-by-side";
   const colgroup = document.createElement("colgroup");
@@ -1174,468 +999,49 @@ function createTable(rows, anchoredThreads) {
   }
   thead.append(headRow);
 
-  // スレッドは対象範囲の最後の行の下に置く。非表示の解決済みスレッドは行番号横のマーカーにする。
-  const anchors = new Map();
-  resolvedMarkers = new Map();
-  for (const item of anchoredThreads) {
-    const key = `${sideKey(item.thread.side)}:${item.location.endLine}`;
-    const target = isThreadVisible(item) ? anchors : resolvedMarkers;
-    target.set(key, [...(target.get(key) ?? []), item]);
-  }
-  const selection = currentSelection();
-  const keep = (row) => rowAnchorKeys(row).some((key) => anchors.has(key))
-    || (selection && row[SIDES[selection.side].cell]
-      && row[SIDES[selection.side].cell].number >= selection.start
-      && row[SIDES[selection.side].cell].number <= selection.end);
-
   const tbody = document.createElement("tbody");
-  for (const segment of foldRows(rows, keep)) {
-    if (segment.folded) {
-      tbody.append(createFoldRow(segment.folded));
-      continue;
-    }
-    for (const row of segment.rows) {
-      if (row.isGap) {
-        tbody.append(createGapRow());
-        continue;
-      }
-      tbody.append(createRow(row));
-      const oldThreads = row.left ? anchors.get(`old:${row.left.number}`) : null;
-      const newThreads = row.right ? anchors.get(`new:${row.right.number}`) : null;
-      if (oldThreads || newThreads) {
-        tbody.append(createSplitRow("thread-row", createThreadStack(oldThreads), createThreadStack(newThreads)));
-      }
-    }
+  for (const row of rows) {
+    tbody.append(row.isGap ? createGapRow() : createRow(row));
   }
-  tbody.addEventListener("mousedown", onLineMouseDown);
-  tbody.addEventListener("mouseover", onLineMouseOver);
   table.append(colgroup, thead, tbody);
   return table;
 }
 
-function createThreadStack(items) {
-  if (!items) { return null; }
-  const stack = document.createElement("div");
-  stack.className = "thread-stack";
-  stack.append(...items.map((item) => createThreadBox(item)));
-  return stack;
-}
-
-// ---- 書きかけの本文（F5 で消えないようにタブの中に残す） ----
-
-const DRAFTS_STORAGE_KEY = "lr.drafts";
-
 /**
- * 書きかけの本文と、それを書いていた行範囲の選択を sessionStorage に残す。
- * タブを閉じると消える。サーバーの再起動後は別のタブ（別のオリジン）になるので引き継がない。
- */
-function saveDrafts() {
-  const selection = state.selection && state.drafts.has(draftKeyOf(state.selection)) ? state.selection : null;
-  try {
-    sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts: [...state.drafts], selection }));
-  } catch { /* ストレージが使えなければ残さない */ }
-}
-
-function restoreDrafts() {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(DRAFTS_STORAGE_KEY) ?? "null");
-    if (!saved) { return; }
-    state.drafts = new Map(saved.drafts ?? []);
-    state.selection = saved.selection ?? null;
-  } catch { /* 壊れていれば捨てる */ }
-}
-
-// ---- 行範囲の選択 ----
-
-const lineDrag = { active: false };
-
-/** 今表示しているファイルの選択。別のファイルの選択は無視する。 */
-function currentSelection() {
-  return state.selection && state.selection.path === state.selectedPath ? state.selection : null;
-}
-
-function onLineMouseDown(event) {
-  const cell = event.target.closest(".line-number.is-selectable");
-  if (!cell || event.button !== 0 || event.target.closest(".resolved-marker")) { return; }
-  event.preventDefault();
-  const side = cell.dataset.side;
-  const line = Number(cell.dataset.line);
-  const previous = currentSelection();
-  const anchor = event.shiftKey && previous && previous.side === side ? previous.anchor : line;
-  setSelection({ path: state.selectedPath, side, anchor, start: Math.min(anchor, line), end: Math.max(anchor, line) });
-  lineDrag.active = true;
-}
-
-function onLineMouseOver(event) {
-  if (!lineDrag.active) { return; }
-  const cell = event.target.closest(".line-number.is-selectable");
-  const selection = currentSelection();
-  if (!cell || !selection || cell.dataset.side !== selection.side) { return; }
-  const line = Number(cell.dataset.line);
-  setSelection({ ...selection, start: Math.min(selection.anchor, line), end: Math.max(selection.anchor, line) }, false);
-}
-
-document.addEventListener("mouseup", () => {
-  if (!lineDrag.active) { return; }
-  lineDrag.active = false;
-  placeCommentForm();
-  elements.diffView.querySelector(".comment-form textarea")?.focus();
-});
-
-function setSelection(selection, withForm = true) {
-  state.selection = selection;
-  saveDrafts();
-  highlightSelection();
-  if (withForm) { placeCommentForm(); }
-}
-
-function clearSelection() {
-  state.selection = null;
-  saveDrafts();
-  highlightSelection();
-  placeCommentForm();
-}
-
-function highlightSelection() {
-  elements.diffView.querySelectorAll(".is-selected-line").forEach((cell) => cell.classList.remove("is-selected-line"));
-  const selection = currentSelection();
-  if (!selection) { return; }
-  elements.diffView.querySelectorAll(`.line-number[data-side="${selection.side}"]`).forEach((cell) => {
-    const line = Number(cell.dataset.line);
-    if (line >= selection.start && line <= selection.end) {
-      cell.classList.add("is-selected-line");
-      cell.nextElementSibling?.classList.add("is-selected-line");
-    }
-  });
-}
-
-function draftKeyOf(selection) {
-  return `new:${selection.path}:${selection.side}:${selection.start}:${selection.end}`;
-}
-
-/** 選択した範囲の最後の行の下（その行のスレッドの後）にコメント欄を置く。 */
-function placeCommentForm() {
-  elements.diffView.querySelector(".comment-form-row")?.remove();
-  const selection = currentSelection();
-  if (!selection || lineDrag.active) { return; }
-  const endCell = elements.diffView.querySelector(`.line-number[data-side="${selection.side}"][data-line="${selection.end}"]`);
-  if (!endCell) { return; }
-  let after = endCell.closest("tr");
-  while (after.nextElementSibling?.classList.contains("thread-row")) { after = after.nextElementSibling; }
-
-  const form = document.createElement("form");
-  form.className = "comment-form";
-  const caption = document.createElement("p");
-  caption.className = "comment-form-caption";
-  const lines = selection.start === selection.end ? `${selection.start} 行目` : `${selection.start}〜${selection.end} 行目`;
-  caption.textContent = `${SIDES[selection.side].label}の ${lines}にコメント`;
-  const draftKey = draftKeyOf(selection);
-  const textarea = createDraftTextarea(draftKey, "Claude への質問や指摘を書く（Ctrl+Enter で送信）");
-  const actions = document.createElement("div");
-  actions.className = "thread-actions";
-  const submit = createActionButton("コメント", "is-primary");
-  submit.type = "submit";
-  const cancel = createActionButton("キャンセル");
-  cancel.addEventListener("click", () => {
-    state.drafts.delete(draftKey);
-    saveDrafts();
-    clearSelection();
-  });
-  actions.append(submit, cancel);
-  form.append(caption, textarea, actions);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    await createThread(selection, textarea.value, submit);
-  });
-  form.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      clearSelection();
-    }
-  });
-
-  const row = selection.side === "old" ? createSplitRow("comment-form-row", form, null) : createSplitRow("comment-form-row", null, form);
-  after.after(row);
-}
-
-async function createThread(selection, body, button) {
-  if (!body.trim()) { return; }
-  button.disabled = true;
-  try {
-    await api(pullApi("/threads"), {
-      method: "POST",
-      body: JSON.stringify({ path: selection.path, side: SIDES[selection.side].api, startLine: selection.start, endLine: selection.end, body }),
-    });
-    state.drafts.delete(draftKeyOf(selection));
-    state.selection = null;
-    saveDrafts();
-    await loadChanges();
-  } catch (error) {
-    showError(error);
-    button.disabled = false;
-  }
-}
-
-// ---- スレッド ----
-
-function createActionButton(text, css = "") {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = `thread-action ${css}`.trim();
-  button.textContent = text;
-  return button;
-}
-
-/** 書きかけの本文を state.drafts に残すテキスト欄。Ctrl+Enter でフォームを送る。 */
-function createDraftTextarea(draftKey, placeholder) {
-  const textarea = document.createElement("textarea");
-  textarea.className = "thread-input";
-  textarea.name = "body";
-  textarea.rows = 3;
-  textarea.placeholder = placeholder;
-  textarea.dataset.draftKey = draftKey;
-  textarea.value = state.drafts.get(draftKey) ?? "";
-  textarea.addEventListener("input", () => {
-    if (textarea.value) {
-      state.drafts.set(draftKey, textarea.value);
-      saveDrafts();
-    } else {
-      state.drafts.delete(draftKey);
-      saveDrafts();
-    }
-  });
-  textarea.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      textarea.form?.requestSubmit();
-    }
-  });
-  return textarea;
-}
-
-function linesText(start, end) {
-  return start === end ? `${start} 行目` : `${start}〜${end} 行目`;
-}
-
-/** 行の追加・削除でずれて、コメントした時とは別の行に付け直したスレッドか。 */
-function isMoved(item) {
-  return item.location && item.location.startLine !== item.thread.startLine;
-}
-
-/** スレッドの行範囲の表示。付け直したスレッドは今の位置を出し、コメントした時の位置を添える。 */
-function lineRangeText(item) {
-  const thread = item.thread;
-  const side = SIDES[sideKey(thread.side)].label;
-  const location = item.location ?? thread;
-  const text = `${side} ${linesText(location.startLine, location.endLine)}`;
-  return isMoved(item) ? `${text}（移動: 元 ${linesText(thread.startLine, thread.endLine)}）` : text;
-}
-
-function createThreadBox(item) {
-  const thread = item.thread;
-  const box = document.createElement("article");
-  box.className = "thread";
-  box.dataset.threadId = thread.id;
-  if (thread.resolved) { box.classList.add("is-resolved"); }
-
-  const header = document.createElement("header");
-  header.className = "thread-header";
-  const id = document.createElement("span");
-  id.className = "thread-id";
-  id.textContent = thread.id;
-  const range = document.createElement("span");
-  range.className = "thread-range";
-  range.textContent = lineRangeText(item);
-  if (isMoved(item)) {
-    range.title = `コメントしたあとに行がずれたため、今の位置に付け直しています（コメント時: ${linesText(thread.startLine, thread.endLine)}）`;
-  }
-  header.append(id, range);
-  const last = thread.messages[thread.messages.length - 1];
-  if (thread.resolved) {
-    header.append(createThreadBadge("解決済み", "is-resolved"));
-  } else if (last?.author === "Human") {
-    // 最後の Claude の返信より後のユーザーのメッセージが1件でも配信済みなら、Claude は対応中。
-    // Claude の返信作業中（lr wait 停止中）に追記したメッセージは、次の受信まで未配信のまま残る。
-    const lastAgentIndex = thread.messages.map((message) => message.author).lastIndexOf("Agent");
-    const pending = thread.messages.slice(lastAgentIndex + 1);
-    const deliveredCount = pending.filter((message) => message.deliveredToAgent).length;
-    const undeliveredCount = pending.length - deliveredCount;
-    if (deliveredCount === 0) {
-      header.append(createThreadBadge("Claude に未配信", "is-undelivered", "lr wait が待機していないため、まだ Claude に届いていません。"));
-    } else {
-      header.append(createWorkingBadge());
-      if (undeliveredCount > 0) {
-        header.append(createThreadBadge(`未配信 ${undeliveredCount} 件`, "is-undelivered", "Claude が今の返信を終えたあとに届きます。"));
-      }
-    }
-  }
-  // マーカーから個別に開いた解決済みスレッドは、ここから再び隠せる。ヘッダーのトグルで全件表示中は出さない。
-  if (thread.resolved && !state.showResolved) {
-    const hide = createActionButton("隠す", "is-toggle");
-    hide.addEventListener("click", () => {
-      state.expandedThreads.delete(thread.id);
-      rerenderFile();
-    });
-    header.append(hide);
-  }
-  box.append(header);
-
-  if (item.isOutdated) {
-    const code = document.createElement("pre");
-    code.className = "thread-code";
-    code.textContent = thread.codeSnapshot.join("\n");
-    box.append(code);
-  }
-
-  // 最初のメッセージ（何についてのスレッドか）は常に見えるよう固定し、2件目以降をスクロール欄に入れる。
-  const [opening, ...replies] = thread.messages;
-  const openingList = document.createElement("ol");
-  openingList.className = "thread-opening";
-  if (opening) { openingList.append(createMessageItem(opening)); }
-  box.append(openingList);
-  if (replies.length > 0) {
-    const hiddenNote = document.createElement("p");
-    hiddenNote.className = "thread-hidden-note";
-    hiddenNote.hidden = true;
-    const messages = document.createElement("ol");
-    messages.className = "thread-messages";
-    messages.append(...replies.map(createMessageItem));
-    messages.addEventListener("scroll", () => updateHiddenNote(messages, hiddenNote));
-    box.append(hiddenNote, messages);
-  }
-
-  // アーカイブ済みの PR は読み取り専用なので、返信や解決の操作を出さない。
-  if (isReadOnly()) { return box; }
-
-  if (thread.resolved) {
-    const actions = document.createElement("div");
-    actions.className = "thread-actions";
-    const reopen = createActionButton("再開");
-    reopen.addEventListener("click", () => changeThread(`/api/ui/threads/${thread.id}/reopen`, reopen));
-    actions.append(reopen);
-    box.append(actions);
-    return box;
-  }
-
-  const form = document.createElement("form");
-  form.className = "thread-reply";
-  const draftKey = `reply:${thread.id}`;
-  const textarea = createDraftTextarea(draftKey, "返信（Ctrl+Enter で送信）");
-  textarea.rows = 2;
-  const actions = document.createElement("div");
-  actions.className = "thread-actions";
-  const send = createActionButton("返信", "is-primary");
-  send.type = "submit";
-  const resolve = createActionButton("解決");
-  resolve.addEventListener("click", () => changeThread(`/api/ui/threads/${thread.id}/resolve`, resolve));
-  actions.append(send, resolve);
-  form.append(textarea, actions);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!textarea.value.trim()) { return; }
-    send.disabled = true;
-    try {
-      await api(`/api/ui/threads/${thread.id}/messages`, { method: "POST", body: JSON.stringify({ body: textarea.value }) });
-      state.drafts.delete(draftKey);
-      saveDrafts();
-      state.scrollToLatest.add(thread.id);
-      await loadFile();
-    } catch (error) {
-      showError(error);
-      send.disabled = false;
-    }
-  });
-  box.append(form);
-  return box;
-}
-
-function createMessageItem(message) {
-  const li = document.createElement("li");
-  li.className = `thread-message ${message.author === "Agent" ? "is-agent" : "is-human"}`;
-  const author = document.createElement("span");
-  author.className = "thread-author";
-  author.textContent = message.author === "Agent" ? "Claude" : "あなた";
-  const body = document.createElement("div");
-  body.className = "thread-body";
-  body.append(renderMarkdown(message.body));
-  li.append(author, body);
-  return li;
-}
-
-/** スクロール欄の上に隠れているメッセージの件数を出す。隠れていなければ表示しない。 */
-function updateHiddenNote(list, note) {
-  const hidden = [...list.children].filter((item) => item.offsetTop + item.offsetHeight <= list.scrollTop + 1).length;
-  note.hidden = hidden === 0;
-  note.textContent = `途中 ${hidden} 件（スクロールで表示）`;
-}
-
-function createThreadBadge(text, css, title = "") {
-  const badge = document.createElement("span");
-  badge.className = `thread-badge ${css}`;
-  badge.textContent = text;
-  if (title) { badge.title = title; }
-  return badge;
-}
-
-/** Claude が対応中であることを示すバッジ。点が順に明滅して、処理が進んでいることを表す。 */
-function createWorkingBadge() {
-  const badge = createThreadBadge("Claude が対応中", "is-working", "Claude に届いています。返信を待っています。");
-  const dots = document.createElement("span");
-  dots.className = "working-dots";
-  dots.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < 3; i++) {
-    dots.append(document.createElement("span"));
-  }
-  badge.append(dots);
-  return badge;
-}
-
-async function changeThread(path, button) {
-  button.disabled = true;
-  try {
-    await api(path, { method: "POST" });
-    await loadChanges();
-  } catch (error) {
-    showError(error);
-    button.disabled = false;
-  }
-}
-
-/**
- * 本文の Markdown のうち、段落、箇条書き（- / * と 1. の番号付き）、太字（**）、インラインコード、コードブロックだけを表示に反映する。
- * rich を指定すると（PR の Description）、見出し（#）とリンク（[文字](URL)）も反映する。リンクは http / https だけを有効にする。
+ * PR の Description の Markdown のうち、見出し（#）、段落、箇条書き（- / * と 1. の番号付き）、太字（**）、
+ * インラインコード、コードブロック、リンク（[文字](URL)）だけを表示に反映する。リンクは http / https だけを有効にする。
  * HTML は解釈せず、すべて文字として扱う。
  */
-function renderMarkdown(text, { rich = false } = {}) {
+function renderMarkdown(text) {
   const fragment = document.createDocumentFragment();
   const parts = text.split(/^```[^\n]*\n?/m);
   parts.forEach((part, index) => {
     if (index % 2 === 1) {
       const pre = document.createElement("pre");
-      pre.className = "thread-code";
+      pre.className = "markdown-code";
       pre.textContent = part.replace(/\n$/, "");
       fragment.append(pre);
       return;
     }
     for (const block of part.split(/\n\s*\n/)) {
-      if (block.trim()) { appendMarkdownBlock(fragment, block.trim().split("\n"), rich); }
+      if (block.trim()) { appendMarkdownBlock(fragment, block.trim().split("\n")); }
     }
   });
   return fragment;
 }
 
 /** 空行で区切られた1ブロックを、見出しは h、連続する箇条書きの行は ul / ol、それ以外は改行付きの p にして追加する。 */
-function appendMarkdownBlock(container, lines, rich) {
+function appendMarkdownBlock(container, lines) {
   let paragraph = null;
   let list = null;
   for (const line of lines) {
-    const heading = rich ? /^(#{1,6})\s+(.*)$/.exec(line) : null;
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) {
       paragraph = null;
       list = null;
       // ページの見出し（h1）より下の階層にする。
       const element = document.createElement(`h${Math.min(heading[1].length + 1, 6)}`);
-      appendInlineMarkdown(element, heading[2], rich);
+      appendInlineMarkdown(element, heading[2]);
       container.append(element);
       continue;
     }
@@ -1650,7 +1056,7 @@ function appendMarkdownBlock(container, lines, rich) {
         container.append(list);
       }
       const li = document.createElement("li");
-      appendInlineMarkdown(li, item[1], rich);
+      appendInlineMarkdown(li, item[1]);
       list.append(li);
       continue;
     }
@@ -1661,15 +1067,14 @@ function appendMarkdownBlock(container, lines, rich) {
       paragraph = document.createElement("p");
       container.append(paragraph);
     }
-    appendInlineMarkdown(paragraph, line, rich);
+    appendInlineMarkdown(paragraph, line);
   }
 }
 
-/** 1行の中のインラインコードと太字（rich ならリンクも）を反映して追加する。 */
-function appendInlineMarkdown(container, line, rich) {
-  const pattern = rich ? /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\))/ : /(`[^`]+`|\*\*[^*]+\*\*)/;
-  for (const piece of line.split(pattern)) {
-    const link = rich ? /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(piece) : null;
+/** 1行の中のインラインコード、太字、リンクを反映して追加する。 */
+function appendInlineMarkdown(container, line) {
+  for (const piece of line.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\))/)) {
+    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(piece);
     if (/^`[^`]+`$/.test(piece)) {
       const code = document.createElement("code");
       code.textContent = piece.slice(1, -1);
@@ -1802,7 +1207,6 @@ async function selectFile(path) {
 async function loadFile() {
   const path = state.selectedPath;
   if (!path) {
-    state.view = null;
     elements.diffView.replaceChildren(createMessage(state.files.length ? "左の一覧からファイルを選んでください。" : "この範囲に変更はありません。"));
     return;
   }
@@ -1814,58 +1218,11 @@ async function loadFile() {
     if (json === state.lastFileJson) { return; }
     const scrollTop = state.lastFileJson === null ? 0 : elements.diffView.scrollTop;
     state.lastFileJson = json;
-    state.view = view;
-    rerenderKeepingFocus(() => renderFile(view));
+    renderFile(view);
     elements.diffView.scrollTop = scrollTop;
   } catch (error) {
     showError(error);
   }
-}
-
-/** 再描画しても、書きかけの欄のフォーカスとカーソル位置を保つ。 */
-/** 再描画しても、書きかけの欄のフォーカスとカーソル位置、スレッドのスクロール位置を保つ。 */
-function rerenderKeepingFocus(render) {
-  const active = document.activeElement;
-  const draftKey = active?.dataset?.draftKey;
-  const caret = draftKey ? [active.selectionStart, active.selectionEnd] : null;
-  const scrolls = captureThreadScrolls();
-  render();
-  restoreThreadScrolls(scrolls);
-  if (!draftKey) { return; }
-  const textarea = elements.diffView.querySelector(`textarea[data-draft-key="${CSS.escape(draftKey)}"]`);
-  if (textarea) {
-    textarea.focus({ preventScroll: true });
-    textarea.setSelectionRange(caret[0], caret[1]);
-  }
-}
-
-/** スレッドごとのメッセージ欄のスクロール位置と、一番下を見ていたかを記録する。 */
-function captureThreadScrolls() {
-  const scrolls = new Map();
-  elements.diffView.querySelectorAll(".thread").forEach((box) => {
-    const list = box.querySelector(".thread-messages");
-    if (!list) { return; }
-    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 4;
-    scrolls.set(box.dataset.threadId, { scrollTop: list.scrollTop, atBottom });
-  });
-  return scrolls;
-}
-
-/**
- * メッセージ欄のスクロール位置を戻す。初めて表示したスレッド、一番下を見ていたスレッド、ユーザーが返信した直後のスレッドは最新のメッセージまで送る。
- * 古いメッセージを読んでいる途中なら、新しい返信が来ても位置を動かさない。
- */
-function restoreThreadScrolls(scrolls) {
-  elements.diffView.querySelectorAll(".thread").forEach((box) => {
-    const list = box.querySelector(".thread-messages");
-    if (!list) { return; }
-    const id = box.dataset.threadId;
-    const previous = scrolls.get(id);
-    const toLatest = !previous || previous.atBottom || state.scrollToLatest.has(id);
-    list.scrollTop = toLatest ? list.scrollHeight : previous.scrollTop;
-    updateHiddenNote(list, box.querySelector(".thread-hidden-note"));
-  });
-  state.scrollToLatest.clear();
 }
 
 async function loadChanges() {
@@ -1878,7 +1235,6 @@ async function loadChanges() {
     state.range = changes.range;
     state.files = changes.files;
     state.statuses = changes.statuses ?? {};
-    state.openThreads = changes.openThreads ?? {};
     if (!unchanged) { renderRange(); }
     if (!state.files.some((file) => file.path === state.selectedPath)) {
       state.selectedPath = filesInTreeOrder(state.files)[0]?.path ?? null;
@@ -1916,7 +1272,7 @@ function showNotice(text) {
   elements.connectionNotice.hidden = !text;
 }
 
-/** アーカイブ済みの PR は読み取り専用。コメント、返信、解決、ステータスの変更をできなくする。 */
+/** アーカイブ済みの PR は読み取り専用。ステータスの変更をできなくする。 */
 function isReadOnly() {
   return state.pull?.state === "Archived";
 }
@@ -1932,8 +1288,8 @@ function renderAgentState(repositoryKeys) {
   elements.agentState.classList.toggle("is-waiting", waiting);
   elements.agentState.textContent = waiting ? "● Claude 待機中" : "○ Claude 未接続";
   elements.agentState.title = waiting
-    ? "lr wait が待機しています。コメントはすぐ Claude に届きます。"
-    : "lr wait が待機していません。コメントは保存され、次に lr wait を起動したときに届きます。";
+    ? "lr wait が待機しています。アーカイブはすぐ Claude に届きます。"
+    : "lr wait が待機していません。アーカイブは保存され、次に lr wait を起動したときに届きます。";
 }
 
 async function loadSession() {
@@ -1970,13 +1326,12 @@ function connectEvents(handlers) {
   });
   source.addEventListener("pull", (event) => handlers.pull?.(JSON.parse(event.data)));
   source.addEventListener("changes", (event) => handlers.changes?.(JSON.parse(event.data)));
-  source.addEventListener("threads", (event) => handlers.threads?.(JSON.parse(event.data)));
   return source;
 }
 
 function setupServerStop(events) {
   document.getElementById("server-stop").addEventListener("click", async () => {
-    if (!confirm("サーバーを終了しますか？\nPR、コメント、ステータスは保存されているので、lr open で再開できます。")) { return; }
+    if (!confirm("サーバーを終了しますか？\nPR とステータスは保存されているので、lr open で再開できます。")) { return; }
     try {
       await api("/api/ui/shutdown", { method: "POST" });
       state.stopped = true;
@@ -2085,15 +1440,7 @@ function createPullRow(pull) {
   updated.className = "pull-row-updated";
   updated.textContent = formatDate(pull.updatedAt);
   updated.title = "最後に更新した日時";
-  link.append(id, title, createBranchPair(pull));
-  if (pull.awaitingHuman > 0) {
-    const replies = document.createElement("span");
-    replies.className = "pull-row-replies";
-    replies.textContent = `💬 ${pull.awaitingHuman}`;
-    replies.title = `Claude が返信したスレッドが ${pull.awaitingHuman} 件あります`;
-    link.append(replies);
-  }
-  link.append(updated);
+  link.append(id, title, createBranchPair(pull), updated);
   li.append(link);
   return li;
 }
@@ -2111,7 +1458,6 @@ function initPullList() {
   const events = connectEvents({
     reconnected: loadPulls,
     pull: loadPulls,
-    threads: loadPulls,
   });
   setupServerStop(events);
   document.addEventListener("visibilitychange", () => {
@@ -2130,7 +1476,6 @@ async function loadPull() {
     renderAgentState(state.waitingRepositories);
     // アーカイブ（または戻し）で読み取り専用が切り替わったら、差分の操作の出し分けを作り直す。
     if (previousState && previousState !== state.pull.state && state.filesLoaded) {
-      clearSelection();
       state.lastChangesJson = null;
       state.lastFileJson = null;
       await loadChanges();
@@ -2157,10 +1502,10 @@ function renderPullHeader() {
   const archiveButton = document.getElementById("pull-archive");
   archiveButton.textContent = archived ? "アーカイブから戻す" : "アーカイブ";
   archiveButton.title = archived
-    ? "アクティブに戻して、コメントやステータスを変更できるようにする"
+    ? "アクティブに戻して、ステータスを変更できるようにする"
     : "見終わった PR をアーカイブする。読み取り専用になり、Claude Code に伝わる";
   elements.pullBody.replaceChildren(pull.body
-    ? renderMarkdown(pull.body, { rich: true })
+    ? renderMarkdown(pull.body)
     : Object.assign(document.createElement("p"), { className: "pull-body-empty", textContent: "Description はありません。" }));
 }
 
@@ -2195,12 +1540,6 @@ function chooseTab(tab) {
 async function initPullPage() {
   document.getElementById("pull-page").hidden = false;
   const pull = await loadPull();
-  restoreDrafts();
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && currentSelection() && !event.target.closest?.("textarea, input")) {
-      clearSelection();
-    }
-  });
   // URL にファイルの指定がなければ、最後に開いたファイル（サーバーの再起動前のものを含む）から始める。
   state.selectedPath = pathFromHash() ?? pull?.lastFile ?? null;
   const events = connectEvents({
@@ -2213,9 +1552,6 @@ async function initPullPage() {
     },
     changes: (data) => {
       if (data.pullId === state.pullId && state.filesLoaded) { refreshChanges(); }
-    },
-    threads: (data) => {
-      if (data.pullId === state.pullId && data.path === state.selectedPath && state.filesLoaded) { loadFile(); }
     },
   });
   setupServerStop(events);

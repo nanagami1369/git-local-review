@@ -61,8 +61,3 @@ public abstract class BookFileStore<TBook>(string path, JsonTypeInfo<TBook> type
 /// <param name="directory">ステートファイルを置くフォルダー。</param>
 public sealed class PullFileStore(AppDirectory directory)
     : BookFileStore<PullBook>(directory.GetFilePath("pulls.json"), StoreJsonContext.Default.PullBook, PullBook.Empty);
-
-/// <summary>すべての PR のスレッドを <c>threads.json</c> に保存する。</summary>
-/// <param name="directory">ステートファイルを置くフォルダー。</param>
-public sealed class ThreadFileStore(AppDirectory directory)
-    : BookFileStore<ThreadBook>(directory.GetFilePath("threads.json"), StoreJsonContext.Default.ThreadBook, ThreadBook.Empty);

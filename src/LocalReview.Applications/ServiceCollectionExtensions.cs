@@ -13,7 +13,6 @@ public static class ServiceCollectionExtensions {
         services.AddSingleton<DiffService>();
         services.AddSingleton<ReviewStatusService>();
         services.AddSingleton<AgentInbox>();
-        services.AddSingleton<ThreadService>();
         return services;
     }
 }

@@ -18,7 +18,7 @@ public static class ApiEndpoints {
         ui.MapPost("/pulls/{id}/archive", (string id, PullService pulls, CancellationToken cancellationToken) =>
             pulls.ArchiveAsync(id, cancellationToken));
         ui.MapPost("/pulls/{id}/unarchive", (string id, PullService pulls, CancellationToken cancellationToken) =>
-            pulls.UnarchiveAsync(id, MessageAuthor.Human, cancellationToken));
+            pulls.UnarchiveAsync(id, Actor.Human, cancellationToken));
         ui.MapGet("/pulls/{id}/range", async (string id, PullService pulls, RangeService service, CancellationToken cancellationToken) =>
             await service.GetCurrentAsync(await pulls.GetAsync(id, cancellationToken), cancellationToken));
         ui.MapPut("/pulls/{id}/range", (string id, ReviewSelection selection, RangeService service, CancellationToken cancellationToken) =>
@@ -29,14 +29,8 @@ public static class ApiEndpoints {
             service.GetChangesAsync(id, cancellationToken));
         ui.MapPut("/pulls/{id}/status", (string id, StatusRequest request, ReviewStatusService service, CancellationToken cancellationToken) =>
             service.SetStatusAsync(id, request.Path, request.Status, cancellationToken));
-        ui.MapGet("/pulls/{id}/file", (string id, string path, ThreadService service, CancellationToken cancellationToken) =>
+        ui.MapGet("/pulls/{id}/file", (string id, string path, ReviewStatusService service, CancellationToken cancellationToken) =>
             service.GetFileAsync(id, path, cancellationToken));
-        ui.MapPost("/pulls/{id}/threads", (string id, CreateThreadRequest request, ThreadService service, CancellationToken cancellationToken) =>
-            service.CreateAsync(id, request.Path, request.Side, request.StartLine, request.EndLine, request.Body, cancellationToken));
-        ui.MapPost("/threads/{id}/messages", (string id, MessageRequest request, ThreadService service, CancellationToken cancellationToken) =>
-            service.AddHumanMessageAsync(id, request.Body, cancellationToken));
-        ui.MapPost("/threads/{id}/resolve", (string id, ThreadService service, CancellationToken cancellationToken) => service.SetResolvedAsync(id, true, cancellationToken));
-        ui.MapPost("/threads/{id}/reopen", (string id, ThreadService service, CancellationToken cancellationToken) => service.SetResolvedAsync(id, false, cancellationToken));
         ui.MapGet("/events", StreamEventsAsync);
         ui.MapPost("/shutdown", Shutdown);
 
@@ -44,27 +38,22 @@ public static class ApiEndpoints {
         var agent = app.MapGroup("/api/agent");
         agent.MapGet("/status", GetStatusAsync);
         agent.MapPost("/pulls", CreatePullAsync);
-        agent.MapPatch("/pulls/{id}", async (string id, EditPullRequest request, PullService pulls, ThreadService threads, CancellationToken cancellationToken) =>
-            ToAgentPull(await pulls.EditAsync(id, request, cancellationToken), await threads.CountByPullAsync(cancellationToken), includeBody: true));
+        agent.MapPatch("/pulls/{id}", async (string id, EditPullRequest request, PullService pulls, CancellationToken cancellationToken) =>
+            ToAgentPull(await pulls.EditAsync(id, request, cancellationToken), includeBody: true));
         agent.MapGet("/pulls", ListAgentPullsAsync);
-        agent.MapPost("/pulls/{id}/unarchive", async (string id, PullService pulls, ThreadService threads, CancellationToken cancellationToken) =>
-            ToAgentPull(await pulls.UnarchiveAsync(id, MessageAuthor.Agent, cancellationToken), await threads.CountByPullAsync(cancellationToken), includeBody: false));
-        agent.MapGet("/pulls/{id}", async (string id, PullService pulls, ThreadService threads, CancellationToken cancellationToken) =>
-            ToAgentPull(await pulls.GetAsync(id, cancellationToken), await threads.CountByPullAsync(cancellationToken), includeBody: true));
-        agent.MapGet("/threads", ListAgentThreadsAsync);
+        agent.MapPost("/pulls/{id}/unarchive", async (string id, PullService pulls, CancellationToken cancellationToken) =>
+            ToAgentPull(await pulls.UnarchiveAsync(id, Actor.Agent, cancellationToken), includeBody: false));
+        agent.MapGet("/pulls/{id}", async (string id, PullService pulls, CancellationToken cancellationToken) =>
+            ToAgentPull(await pulls.GetAsync(id, cancellationToken), includeBody: true));
         agent.MapGet("/wait", WaitAsync);
-        agent.MapPost("/threads/{id}/reply", (string id, MessageRequest request, ThreadService service, CancellationToken cancellationToken) =>
-            service.AddAgentReplyAsync(id, request.Body, cancellationToken));
         agent.MapPost("/shutdown", Shutdown);
     }
 
     /// <summary>UI の PR 一覧を返す。状態に関係なくすべて返し、UI がタブで分ける。</summary>
     /// <param name="pulls">PR サービス。</param>
-    /// <param name="threads">スレッドサービス。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>PR 一覧。</returns>
-    private static async Task<PullListResponse> ListPullsAsync(PullService pulls, ThreadService threads, CancellationToken cancellationToken) {
-        var counts = await threads.CountByPullAsync(cancellationToken);
+    private static async Task<PullListResponse> ListPullsAsync(PullService pulls, CancellationToken cancellationToken) {
         var summaries = (await pulls.ListAsync(cancellationToken)).Select(pull => new PullSummary(
             pull.Id,
             pull.Title,
@@ -75,8 +64,7 @@ public static class ApiEndpoints {
             pull.WorkTreeRoot,
             !Directory.Exists(pull.CommonDirectory),
             pull.CreatedAt,
-            pull.UpdatedAt,
-            counts.GetValueOrDefault(pull.Id, ThreadCounts.None).AwaitingHuman)).ToList();
+            pull.UpdatedAt)).ToList();
         return new PullListResponse(summaries);
     }
 
@@ -97,21 +85,17 @@ public static class ApiEndpoints {
     /// <param name="directory">lr コマンドのカレントフォルダー。省略したらリポジトリの情報を返さない。</param>
     /// <param name="inbox">Claude へのメッセージ配信。</param>
     /// <param name="pulls">PR サービス。</param>
-    /// <param name="threads">スレッドサービス。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>サーバーの状態。</returns>
     private static async Task<StatusResponse> GetStatusAsync(
-        string? directory, AgentInbox inbox, PullService pulls, ThreadService threads, CancellationToken cancellationToken) {
+        string? directory, AgentInbox inbox, PullService pulls, CancellationToken cancellationToken) {
         if (string.IsNullOrEmpty(directory)) {
-            return new StatusResponse(Environment.ProcessId, inbox.WaitingRepositories().Count > 0, null, 0, 0);
+            return new StatusResponse(Environment.ProcessId, inbox.WaitingRepositories().Count > 0, null, 0);
         }
         var location = await pulls.LocateAsync(directory, cancellationToken);
-        var active = (await pulls.ListAsync(cancellationToken))
-            .Where(pull => pull.State == PullState.Active && string.Equals(pull.RepositoryKey, location.Key, StringComparison.Ordinal))
-            .Select(pull => pull.Id)
-            .ToHashSet(StringComparer.Ordinal);
-        var awaiting = await threads.CountAwaitingAgentAsync(active, cancellationToken);
-        return new StatusResponse(Environment.ProcessId, inbox.IsWaiting(location.Key), location.WorkTreeRoot, active.Count, awaiting);
+        var activeCount = (await pulls.ListAsync(cancellationToken))
+            .Count(pull => pull.State == PullState.Active && string.Equals(pull.RepositoryKey, location.Key, StringComparison.Ordinal));
+        return new StatusResponse(Environment.ProcessId, inbox.IsWaiting(location.Key), location.WorkTreeRoot, activeCount);
     }
 
     /// <summary>lr pr create 用に PR を起票する。</summary>
@@ -127,7 +111,7 @@ public static class ApiEndpoints {
                 ApiJsonContext.Default.ErrorResponse,
                 statusCode: StatusCodes.Status409Conflict);
         }
-        var created = new AgentPullCreated(ToAgentPull(result.Pull!, new Dictionary<string, ThreadCounts>(), includeBody: true), result.ArchivedSameHead?.Id);
+        var created = new AgentPullCreated(ToAgentPull(result.Pull!, includeBody: true), result.ArchivedSameHead?.Id);
         return Results.Json(created, ApiJsonContext.Default.AgentPullCreated, statusCode: StatusCodes.Status201Created);
     }
 
@@ -135,13 +119,11 @@ public static class ApiEndpoints {
     /// <param name="directory">lr コマンドのカレントフォルダー。</param>
     /// <param name="state">絞り込む状態。<c>active</c>（既定）、<c>archived</c>、<c>all</c>。</param>
     /// <param name="pulls">PR サービス。</param>
-    /// <param name="threads">スレッドサービス。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>PR の一覧。Description は省く。</returns>
     private static async Task<AgentPullsResponse> ListAgentPullsAsync(
-        string directory, string? state, PullService pulls, ThreadService threads, CancellationToken cancellationToken) {
+        string directory, string? state, PullService pulls, CancellationToken cancellationToken) {
         var location = await pulls.LocateAsync(directory, cancellationToken);
-        var counts = await threads.CountByPullAsync(cancellationToken);
         var filtered = (await pulls.ListAsync(cancellationToken))
             .Where(pull => string.Equals(pull.RepositoryKey, location.Key, StringComparison.Ordinal))
             .Where(pull => state switch {
@@ -149,41 +131,16 @@ public static class ApiEndpoints {
                 "archived" => pull.State == PullState.Archived,
                 _ => pull.State == PullState.Active,
             })
-            .Select(pull => ToAgentPull(pull, counts, includeBody: false))
+            .Select(pull => ToAgentPull(pull, includeBody: false))
             .ToList();
         return new AgentPullsResponse(filtered);
     }
 
-    /// <summary>lr threads 用にスレッドを返す。PR を指定しなければ、指定したフォルダーのリポジトリのアクティブな PR すべてが対象。</summary>
-    /// <param name="directory">lr コマンドのカレントフォルダー。<paramref name="pull"/> を指定したときは使わない。</param>
-    /// <param name="pull">対象の PR の ID。</param>
-    /// <param name="open">Claude の返事を待っているスレッドだけにするなら <see langword="true"/>。</param>
-    /// <param name="pulls">PR サービス。</param>
-    /// <param name="threads">スレッドサービス。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>スレッド。</returns>
-    private static async Task<AgentThreadsResponse> ListAgentThreadsAsync(
-        string? directory, string? pull, bool? open, PullService pulls, ThreadService threads, CancellationToken cancellationToken) {
-        HashSet<string> pullIds;
-        if (!string.IsNullOrEmpty(pull)) {
-            pullIds = [(await pulls.GetAsync(pull, cancellationToken)).Id];
-        } else {
-            var location = await pulls.LocateAsync(directory ?? "", cancellationToken);
-            pullIds = (await pulls.ListAsync(cancellationToken))
-                .Where(item => item.State == PullState.Active && string.Equals(item.RepositoryKey, location.Key, StringComparison.Ordinal))
-                .Select(item => item.Id)
-                .ToHashSet(StringComparer.Ordinal);
-        }
-        return await threads.ListForAgentAsync(pullIds, open ?? false, cancellationToken);
-    }
-
     /// <summary>PR を Claude 向けの形式にする。</summary>
     /// <param name="pull">PR。</param>
-    /// <param name="counts">PR ごとのスレッドの件数。</param>
     /// <param name="includeBody">Description を含めるなら <see langword="true"/>。</param>
     /// <returns>Claude に渡す PR。</returns>
-    private static AgentPull ToAgentPull(PullRequest pull, IReadOnlyDictionary<string, ThreadCounts> counts, bool includeBody) {
-        var count = counts.GetValueOrDefault(pull.Id, ThreadCounts.None);
+    private static AgentPull ToAgentPull(PullRequest pull, bool includeBody) {
         return new AgentPull(
             pull.Id,
             pull.Title,
@@ -193,9 +150,14 @@ public static class ApiEndpoints {
             pull.State == PullState.Active ? "active" : "archived",
             pull.WorkTreeRoot,
             pull.CreatedAt,
-            pull.UpdatedAt,
-            count.Open,
-            count.AwaitingAgent);
+            pull.UpdatedAt);
+    }
+
+    /// <summary>PR を Claude に渡す要約にする。</summary>
+    /// <param name="pull">PR。</param>
+    /// <returns>PR の要約。</returns>
+    private static AgentPullReference ToReference(PullRequest pull) {
+        return new AgentPullReference(pull.Id, pull.Title, pull.WorkTreeRoot);
     }
 
     /// <summary>
@@ -205,12 +167,12 @@ public static class ApiEndpoints {
     /// <param name="context">HttpContext。</param>
     /// <param name="repo">待ち受けるリポジトリの中のフォルダー。複数指定できる。</param>
     /// <param name="pulls">PR サービス。リポジトリの特定に使う。</param>
-    /// <param name="service">スレッドサービス。</param>
+    /// <param name="inbox">Claude へのイベント配信。</param>
     /// <param name="activity">アクティビティトラッカー。</param>
     /// <param name="lifetime">アプリケーションのライフタイム。</param>
     /// <returns>配信するイベント。別の lr wait が同じリポジトリを待ち受けていれば 409、サーバーが終了するなら 503。</returns>
     private static async Task<IResult> WaitAsync(
-        HttpContext context, string[] repo, PullService pulls, ThreadService service, ActivityTracker activity, IHostApplicationLifetime lifetime) {
+        HttpContext context, string[] repo, PullService pulls, AgentInbox inbox, ActivityTracker activity, IHostApplicationLifetime lifetime) {
         if (repo.Length == 0) {
             throw new ReviewException("待ち受けるリポジトリを指定してください。");
         }
@@ -221,10 +183,14 @@ public static class ApiEndpoints {
         using var connection = activity.Connect();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
         try {
-            var events = await service.WaitForAgentAsync(repositoryKeys, linked.Token);
-            return events is null
-                ? Results.Json(new ErrorResponse("別の lr wait が同じリポジトリをすでに待ち受けています。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status409Conflict)
-                : Results.Json(events, ApiJsonContext.Default.AgentEventsResponse);
+            var result = await inbox.WaitAsync(repositoryKeys, linked.Token);
+            if (result.IsBusy) {
+                return Results.Json(new ErrorResponse("別の lr wait が同じリポジトリをすでに待ち受けています。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status409Conflict);
+            }
+            var events = result.PullEvents
+                .Select(item => new AgentEventView(item.State == PullState.Archived ? "pull.archived" : "pull.unarchived", ToReference(item.Pull)))
+                .ToList();
+            return Results.Json(new AgentEventsResponse(events), ApiJsonContext.Default.AgentEventsResponse);
         } catch (OperationCanceledException) when (lifetime.ApplicationStopping.IsCancellationRequested && !context.RequestAborted.IsCancellationRequested) {
             return Results.Json(new ErrorResponse("サーバーが終了しました。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status503ServiceUnavailable);
         }

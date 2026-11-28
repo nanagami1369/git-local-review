@@ -109,7 +109,7 @@ public sealed class PullServiceTests {
         var created = (await service.CreateAsync(Request(), Token)).Pull!;
 
         var archived = await service.ArchiveAsync(created.Id, Token);
-        var restored = await service.UnarchiveAsync(created.Id, MessageAuthor.Agent, Token);
+        var restored = await service.UnarchiveAsync(created.Id, Actor.Agent, Token);
 
         Assert.Equal(PullState.Archived, archived.State);
         Assert.Equal(PullState.Active, restored.State);
@@ -123,7 +123,7 @@ public sealed class PullServiceTests {
         await service.ArchiveAsync(first.Id, Token);
         var second = (await service.CreateAsync(Request(), Token)).Pull!;
 
-        var exception = await Assert.ThrowsAsync<DuplicatePullException>(() => service.UnarchiveAsync(first.Id, MessageAuthor.Agent, Token));
+        var exception = await Assert.ThrowsAsync<DuplicatePullException>(() => service.UnarchiveAsync(first.Id, Actor.Agent, Token));
         Assert.Equal(second.Id, exception.ExistingPullId);
     }
 

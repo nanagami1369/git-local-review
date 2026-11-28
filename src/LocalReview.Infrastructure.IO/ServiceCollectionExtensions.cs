@@ -14,7 +14,6 @@ public static class ServiceCollectionExtensions {
         services.AddSingleton<IInstanceRegistry, InstanceRegistry>();
         services.AddSingleton<IReviewStateStore, ReviewStateFileStore>();
         services.AddSingleton<IBookStore<PullBook>, PullFileStore>();
-        services.AddSingleton<IBookStore<ThreadBook>, ThreadFileStore>();
         services.AddSingleton<IDirectoryWatcher, DirectoryWatcher>();
         return services;
     }

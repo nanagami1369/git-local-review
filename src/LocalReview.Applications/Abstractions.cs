@@ -144,7 +144,7 @@ public interface IReviewStateStore {
     Task SaveLastFileAsync(string pullId, string path, CancellationToken cancellationToken);
 }
 
-/// <summary>1つのファイルにまとめて保存する一覧（<see cref="PullBook"/>、<see cref="ThreadBook"/>）のストア。</summary>
+/// <summary>1つのファイルにまとめて保存する一覧（<see cref="PullBook"/>）のストア。</summary>
 /// <typeparam name="TBook">一覧の型。</typeparam>
 public interface IBookStore<TBook> {
     /// <summary>一覧を読み込む。</summary>
@@ -198,11 +198,6 @@ public interface IReviewNotifier {
     /// <param name="pullId">起票・更新した PR の ID。</param>
     void PullChanged(string pullId);
 
-    /// <summary>スレッドが変わったことを通知する。</summary>
-    /// <param name="pullId">スレッドの PR の ID。</param>
-    /// <param name="path">変わったスレッドのファイルのパス。</param>
-    void ThreadsChanged(string pullId, string path);
-
     /// <summary>lr wait の待機状態が変わったことを通知する。</summary>
     /// <param name="repositoryKeys">lr wait が待ち受けているリポジトリのキー。待ち受けている lr wait がなければ空。</param>
     void AgentWaitingChanged(IReadOnlyList<string> repositoryKeys);
@@ -210,13 +205,6 @@ public interface IReviewNotifier {
     /// <summary>作業ツリーやブランチが変わり、PR の差分が変わった可能性があることを通知する。</summary>
     /// <param name="pullId">差分が変わった可能性のある PR の ID。</param>
     void DiffChanged(string pullId);
-}
-
-/// <summary>指定したスレッドが存在しない。</summary>
-/// <param name="threadId">指定されたスレッドの ID。</param>
-public sealed class ThreadNotFoundException(string threadId) : ReviewException($"スレッド {threadId} は存在しません。") {
-    /// <summary>指定されたスレッドの ID。</summary>
-    public string ThreadId { get; } = threadId;
 }
 
 /// <summary>指定した PR が存在しない。</summary>

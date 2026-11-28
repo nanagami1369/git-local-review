@@ -148,7 +148,7 @@ public sealed class PullService(
     /// <returns>アーカイブした後の PR。</returns>
     /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
     public Task<PullRequest> ArchiveAsync(string pullId, CancellationToken cancellationToken) {
-        return ChangeStateAsync(pullId, PullState.Archived, MessageAuthor.Human, cancellationToken);
+        return ChangeStateAsync(pullId, PullState.Archived, Actor.Human, cancellationToken);
     }
 
     /// <summary>PR をアーカイブから戻す。ユーザーが戻したときは Claude に配信する。</summary>
@@ -158,7 +158,7 @@ public sealed class PullService(
     /// <returns>戻した後の PR。</returns>
     /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
     /// <exception cref="DuplicatePullException">同じ Head のアクティブな PR がすでにあるとき。</exception>
-    public Task<PullRequest> UnarchiveAsync(string pullId, MessageAuthor changedBy, CancellationToken cancellationToken) {
+    public Task<PullRequest> UnarchiveAsync(string pullId, Actor changedBy, CancellationToken cancellationToken) {
         return ChangeStateAsync(pullId, PullState.Active, changedBy, cancellationToken);
     }
 
@@ -170,7 +170,7 @@ public sealed class PullService(
     /// <returns>変えた後の PR。</returns>
     /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
     /// <exception cref="DuplicatePullException">同じ Head のアクティブな PR がすでにあるとき。</exception>
-    private async Task<PullRequest> ChangeStateAsync(string pullId, PullState state, MessageAuthor changedBy, CancellationToken cancellationToken) {
+    private async Task<PullRequest> ChangeStateAsync(string pullId, PullState state, Actor changedBy, CancellationToken cancellationToken) {
         var now = _timeProvider.GetUtcNow();
         var result = await _store.UpdateAsync(
             book => book.ChangeState(pullId, state, changedBy, now) ?? throw new PullNotFoundException(pullId),
@@ -179,7 +179,7 @@ public sealed class PullService(
             throw new DuplicatePullException(duplicate);
         }
         _notifier.PullChanged(pullId);
-        if (changedBy == MessageAuthor.Human) {
+        if (changedBy == Actor.Human) {
             _inbox.NotifyArrival();
         }
         return result.Pull!;

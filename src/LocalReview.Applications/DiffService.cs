@@ -58,14 +58,6 @@ public sealed class DiffService(IGitRepositoryFactory gitFactory, RangeService r
         return changes;
     }
 
-    /// <summary>PR のデフォルトの範囲（分岐点 → 最新）で変更されたファイルの一覧を取得する。Claude に渡すスレッドの判定に使う。</summary>
-    /// <param name="pull">PR。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>範囲と変更の一覧。</returns>
-    public async Task<ChangeSet> GetDefaultChangesAsync(PullRequest pull, CancellationToken cancellationToken) {
-        return await ListChangesAsync(await _rangeService.GetDefaultAsync(pull, cancellationToken), cancellationToken);
-    }
-
     /// <summary>範囲で変更されたファイルの一覧を取得する。</summary>
     /// <param name="range">解決済みの範囲。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
@@ -112,7 +104,7 @@ public sealed class DiffService(IGitRepositoryFactory gitFactory, RangeService r
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>サイドバイサイドの差分。</returns>
     /// <exception cref="ReviewException">指定したファイルが範囲内の変更に含まれないとき。</exception>
-    public async Task<FileView> GetFileAsync(ChangeSet changes, string path, CancellationToken cancellationToken) {
+    private async Task<FileView> GetFileAsync(ChangeSet changes, string path, CancellationToken cancellationToken) {
         var change = FindFile(changes, path) ?? throw new ReviewException($"「{path}」はこの範囲の変更に含まれていません。");
         if (change.IsBinary) {
             return new FileView(change, true, false, []);

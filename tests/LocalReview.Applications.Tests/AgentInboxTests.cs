@@ -9,19 +9,20 @@ public sealed class AgentInboxTests {
     private static readonly HashSet<string> RepositoryB = ["repo-b"];
 
     [Fact]
-    public async Task 届けていない発言があればすぐに返して届けたことにする() {
+    public async Task 届けていない変化があればすぐに返して届けたことにする() {
         var harness = Harness.Create();
-        harness.AddThread("p-1");
+        harness.ChangeState("p-1", PullState.Archived, Actor.Human);
 
         var result = await harness.Inbox.WaitAsync(RepositoryA, Token);
 
         Assert.False(result.IsBusy);
-        Assert.Equal(AgentEventKind.Created, Assert.Single(result.ThreadEvents).Kind);
-        Assert.Empty(harness.Threads.Book.CollectUndelivered());
+        var item = Assert.Single(result.PullEvents);
+        Assert.Equal(("p-1", PullState.Archived), (item.Pull.Id, item.State));
+        Assert.Empty(harness.Pulls.Book.CollectUndeliveredStateChanges(new HashSet<string>(["p-1"])));
     }
 
     [Fact]
-    public async Task 発言がなければ人が書くまで待つ() {
+    public async Task 変化がなければ人が変えるまで待つ() {
         var harness = Harness.Create();
 
         var waiting = harness.Inbox.WaitAsync(RepositoryA, Token);
@@ -29,19 +30,19 @@ public sealed class AgentInboxTests {
         Assert.False(waiting.IsCompleted);
         Assert.True(harness.Inbox.IsWaiting("repo-a"));
 
-        harness.AddThread("p-1");
+        harness.ChangeState("p-1", PullState.Archived, Actor.Human);
         harness.Inbox.NotifyArrival();
         var result = await waiting.WaitAsync(TimeSpan.FromSeconds(5), Token);
 
-        Assert.Single(result.ThreadEvents);
+        Assert.Single(result.PullEvents);
         Assert.False(harness.Inbox.IsWaiting("repo-a"));
         Assert.Equal([["repo-a"], []], harness.Notifier.WaitingChanges);
     }
 
     [Fact]
-    public async Task 待ち受けていないリポジトリの発言は返さず残す() {
+    public async Task 待ち受けていないリポジトリの変化は返さず残す() {
         var harness = Harness.Create();
-        harness.AddThread("p-2");
+        harness.ChangeState("p-2", PullState.Archived, Actor.Human);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
         var waiting = harness.Inbox.WaitAsync(RepositoryA, cancellation.Token);
@@ -50,7 +51,7 @@ public sealed class AgentInboxTests {
         Assert.False(waiting.IsCompleted);
         await cancellation.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
-        Assert.Single(harness.Threads.Book.CollectUndelivered());
+        Assert.Single(harness.Pulls.Book.CollectUndeliveredStateChanges(new HashSet<string>(["p-2"])));
     }
 
     [Fact]
@@ -73,25 +74,28 @@ public sealed class AgentInboxTests {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
         var first = harness.Inbox.WaitAsync(RepositoryA, cancellation.Token);
-        harness.AddThread("p-2");
+        harness.ChangeState("p-2", PullState.Archived, Actor.Human);
         var second = await harness.Inbox.WaitAsync(RepositoryB, Token);
 
         Assert.False(second.IsBusy);
-        Assert.Equal("p-2", Assert.Single(second.ThreadEvents).Thread.PullId);
+        Assert.Equal("p-2", Assert.Single(second.PullEvents).Pull.Id);
         await cancellation.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
     }
 
     [Fact]
-    public async Task 人がアーカイブしたらPRのイベントとして返す() {
+    public async Task Claude自身が戻した変化は返さない() {
         var harness = Harness.Create();
-        harness.ChangeState("p-1", PullState.Archived, MessageAuthor.Human);
+        harness.ChangeState("p-1", PullState.Archived, Actor.Human);
+        harness.ChangeState("p-1", PullState.Active, Actor.Agent);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
-        var result = await harness.Inbox.WaitAsync(RepositoryA, Token);
+        var waiting = harness.Inbox.WaitAsync(RepositoryA, cancellation.Token);
+        await Task.Delay(50, Token);
 
-        var item = Assert.Single(result.PullEvents);
-        Assert.Equal(("p-1", PullState.Archived), (item.Pull.Id, item.State));
-        Assert.Empty(harness.Pulls.Book.CollectUndeliveredStateChanges(new HashSet<string>(["p-1"])));
+        Assert.False(waiting.IsCompleted);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
     }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -100,14 +104,11 @@ public sealed class AgentInboxTests {
         private Harness() {
             var pulls = new[] { Pull("p-1", "repo-a", "feature/a"), Pull("p-2", "repo-b", "feature/b") };
             Pulls = new MemoryBookStore<PullBook>(new PullBook(2, pulls));
-            Threads = new MemoryBookStore<ThreadBook>(ThreadBook.Empty);
             Notifier = new RecordingNotifier();
-            Inbox = new AgentInbox(Threads, Pulls, Notifier, new InstantTimeProvider());
+            Inbox = new AgentInbox(Pulls, Notifier, new InstantTimeProvider());
         }
 
         public MemoryBookStore<PullBook> Pulls { get; }
-
-        public MemoryBookStore<ThreadBook> Threads { get; }
 
         public RecordingNotifier Notifier { get; }
 
@@ -117,11 +118,7 @@ public sealed class AgentInboxTests {
             return new Harness();
         }
 
-        public void AddThread(string pullId) {
-            Threads.Book = Threads.Book.Create(pullId, "a.cs", ThreadSide.New, 1, 1, ["a"], "質問", DateTimeOffset.UnixEpoch).Book;
-        }
-
-        public void ChangeState(string pullId, PullState state, MessageAuthor changedBy) {
+        public void ChangeState(string pullId, PullState state, Actor changedBy) {
             Pulls.Book = Pulls.Book.ChangeState(pullId, state, changedBy, DateTimeOffset.UnixEpoch)!.Value.Book;
         }
 
@@ -132,7 +129,7 @@ public sealed class AgentInboxTests {
         }
     }
 
-    /// <summary>待ち時間をすぐに終わらせる時間の取得元。発言をまとめて返すための待ちを飛ばす。</summary>
+    /// <summary>待ち時間をすぐに終わらせる時間の取得元。変化をまとめて返すための待ちを飛ばす。</summary>
     private sealed class InstantTimeProvider : TimeProvider {
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
             if (dueTime != Timeout.InfiniteTimeSpan) {

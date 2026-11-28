@@ -104,15 +104,6 @@ public sealed class RangeServiceTests {
     }
 
     [Fact]
-    public async Task デフォルトの範囲は保存した選択に左右されない() {
-        var (service, _, pull, _) = Create(selection: new ReviewSelection(RangePoint.Commit("C1"), RangePoint.Commit("C2")));
-
-        var range = await service.GetDefaultAsync(pull, Token);
-
-        Assert.Equal(ReviewSelection.Default, range.Selection);
-    }
-
-    [Fact]
     public async Task リセットで既定に戻す() {
         var (service, _, pull, store) = Create(selection: new ReviewSelection(RangePoint.Commit("C1"), RangePoint.Commit("C2")));
 

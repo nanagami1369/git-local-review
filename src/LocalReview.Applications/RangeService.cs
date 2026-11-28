@@ -82,15 +82,6 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
         return ResolveAsync(pull, selection, strict: false, cancellationToken);
     }
 
-    /// <summary>PR のデフォルトの範囲（分岐点 → 最新）を解決する。UI で選んでいる範囲には左右されない。</summary>
-    /// <param name="pull">PR。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>解決済みの範囲。</returns>
-    /// <exception cref="ReviewException">リポジトリやブランチが見つからないとき。</exception>
-    public Task<ResolvedRange> GetDefaultAsync(PullRequest pull, CancellationToken cancellationToken) {
-        return ResolveAsync(pull, ReviewSelection.Default, strict: false, cancellationToken);
-    }
-
     /// <summary>選択を変更し、PR の選択として保存する。</summary>
     /// <param name="pullId">PR の ID。</param>
     /// <param name="selection">新しい選択。</param>

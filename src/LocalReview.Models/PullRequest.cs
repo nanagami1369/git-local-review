@@ -46,12 +46,21 @@ public sealed record PullRequest(
 /// <param name="RecordedAt">記録した日時。</param>
 public sealed record HeadRecord(string Sha, string MergeBase, DateTimeOffset RecordedAt);
 
+/// <summary>PR の状態を変えた人。</summary>
+public enum Actor {
+    /// <summary>レビュアー（人間）。</summary>
+    Human,
+
+    /// <summary>Claude Code。</summary>
+    Agent,
+}
+
 /// <summary>PR の状態の変化。アーカイブとアーカイブからの戻し。</summary>
 /// <param name="State">変化した後の状態。</param>
 /// <param name="ChangedBy">変えた人。</param>
 /// <param name="ChangedAt">変えた日時。</param>
 /// <param name="DeliveredToAgent">Claude に配信したなら <see langword="true"/>。Claude 自身の変化は最初から <see langword="true"/>。</param>
-public sealed record PullStateChange(PullState State, MessageAuthor ChangedBy, DateTimeOffset ChangedAt, bool DeliveredToAgent);
+public sealed record PullStateChange(PullState State, Actor ChangedBy, DateTimeOffset ChangedAt, bool DeliveredToAgent);
 
 /// <summary>Claude に配信する PR の状態の変化。</summary>
 /// <param name="Pull">対象の PR。</param>
@@ -126,7 +135,7 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
     /// <param name="changedBy">変える人。</param>
     /// <param name="now">現在日時。</param>
     /// <returns>更新後の一覧と、変えた結果。PR がなければ <see langword="null"/>。</returns>
-    public (PullBook Book, PullStateResult Result)? ChangeState(string pullId, PullState state, MessageAuthor changedBy, DateTimeOffset now) {
+    public (PullBook Book, PullStateResult Result)? ChangeState(string pullId, PullState state, Actor changedBy, DateTimeOffset now) {
         var current = Find(pullId);
         if (current is null) {
             return null;
@@ -142,10 +151,10 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
                 return (this, new PullStateResult(null, duplicate));
             }
         }
-        var change = new PullStateChange(state, changedBy, now, changedBy == MessageAuthor.Agent);
+        var change = new PullStateChange(state, changedBy, now, changedBy == Actor.Agent);
         // Claude 自身が変えたなら、それより前の変化も Claude は知っているので配信済みにする。
         var history = (current.StateChanges ?? [])
-            .Select(previous => changedBy == MessageAuthor.Agent ? previous with { DeliveredToAgent = true } : previous);
+            .Select(previous => changedBy == Actor.Agent ? previous with { DeliveredToAgent = true } : previous);
         var (book, updated) = Replace(pullId, pull => pull with {
             State = state,
             UpdatedAt = now,

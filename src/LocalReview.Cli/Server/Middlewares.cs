@@ -116,8 +116,6 @@ public sealed class ErrorResponder(RequestDelegate next) {
     public async Task InvokeAsync(HttpContext context) {
         try {
             await _next(context);
-        } catch (ThreadNotFoundException exception) {
-            await WriteErrorAsync(context, StatusCodes.Status404NotFound, exception.Message);
         } catch (PullNotFoundException exception) {
             await WriteErrorAsync(context, StatusCodes.Status404NotFound, exception.Message);
         } catch (DuplicatePullException exception) {

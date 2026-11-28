@@ -18,7 +18,7 @@ public static class ExitCodes {
     /// <summary>サーバーが起動していない、または git リポジトリの外で実行した。</summary>
     public const int NoServer = 2;
 
-    /// <summary>指定した PR またはスレッドが存在しない。</summary>
+    /// <summary>指定した PR が存在しない。</summary>
     public const int NotFound = 3;
 
     /// <summary>別の lr wait がすでに待機中。</summary>
@@ -104,36 +104,13 @@ public sealed class Commands {
         if (status.Repository is not null) {
             Console.WriteLine($"リポジトリ: {status.Repository}");
             Console.WriteLine($"アクティブな PR: {status.ActivePulls}");
-            Console.WriteLine($"返事待ちのスレッド: {status.AwaitingThreads}");
         }
-        return ExitCodes.Success;
-    }
-
-    /// <summary>スレッドを JSON で出力する。ファイルのステータスは含めない。</summary>
-    /// <param name="pullId">対象の PR の ID。省略すると、このリポジトリのアクティブな PR すべてが対象。</param>
-    /// <param name="open">未解決で、最後のメッセージがユーザーのスレッド（Claude の返事待ち）だけを出す。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>終了コード。サーバーが起動していなければ 2、PR が存在しなければ 3。</returns>
-    public async Task<int> Threads([Argument] string? pullId = null, bool open = false, CancellationToken cancellationToken = default) {
-        var repository = pullId is null ? await LocalInstance.FindRepositoryAsync(cancellationToken) : null;
-        if (pullId is null && repository is null) {
-            return ReportNotRepository();
-        }
-        using var client = await ConnectAsync(cancellationToken);
-        if (client is null) {
-            return ExitCodes.NoServer;
-        }
-        var reply = await client.GetThreadsAsync(repository?.WorkTreeRoot ?? Environment.CurrentDirectory, pullId, open, cancellationToken);
-        if (!reply.IsSuccess) {
-            return ExitCodes.ReportFailure(reply);
-        }
-        Console.WriteLine(CliOutput.Serialize(JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentThreadsResponse)!));
         return ExitCodes.Success;
     }
 
     /// <summary>
-    /// 対象のリポジトリで、Claude に未配信のイベント（コメント、アーカイブなど）が来るまで待ち、来たら JSON で出力して終了する。期限はない。
-    /// Claude Code ではバックグラウンドで実行し、終了したら出力を読んで返信し、もう一度実行する。
+    /// 対象のリポジトリで、Claude に未配信のイベント（アーカイブ、アーカイブからの戻し）が来るまで待ち、来たら JSON で出力して終了する。期限はない。
+    /// Claude Code ではバックグラウンドで実行し、終了したら出力を読んで対応し、アクティブな PR が残っていればもう一度実行する。
     /// </summary>
     /// <param name="repo">待ち受けるリポジトリ（の中のフォルダー）。複数のときはカンマで区切る。省略すると今のリポジトリ。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
@@ -171,36 +148,6 @@ public sealed class Commands {
         }
         var events = JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentEventsResponse)!;
         Console.WriteLine(CliOutput.Serialize(events));
-        return ExitCodes.Success;
-    }
-
-    /// <summary>スレッドに Claude として返信する。本文は標準入力か --message で渡す。</summary>
-    /// <param name="threadId">返信するスレッドの ID（例: t-12）。</param>
-    /// <param name="message">-m, 本文。省略したら標準入力から読む。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>終了コード。サーバーが起動していなければ 2、スレッドがなければ 3、PR がアーカイブ済みなら 6。</returns>
-    public async Task<int> Reply([Argument] string threadId, string? message = null, CancellationToken cancellationToken = default) {
-        var body = message;
-        if (body is null) {
-            body = await StandardInput.ReadAsync(cancellationToken);
-            if (body is null) {
-                await Console.Error.WriteLineAsync("本文を標準入力か --message で渡してください。");
-                return ExitCodes.Error;
-            }
-        }
-        using var client = await ConnectAsync(cancellationToken);
-        if (client is null) {
-            return ExitCodes.NoServer;
-        }
-        var reply = await client.ReplyAsync(threadId, body, cancellationToken);
-        if (!reply.IsSuccess) {
-            return ExitCodes.ReportFailure(reply);
-        }
-        var result = JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentReplyResponse)!;
-        Console.WriteLine($"返信しました（{result.ThreadId}）");
-        if (!result.AgentWaiting) {
-            Console.WriteLine("注意: 待機中の lr wait がありません。次のコメントを受け取るには lr wait をバックグラウンドで起動してください。");
-        }
         return ExitCodes.Success;
     }
 

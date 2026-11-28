@@ -53,7 +53,7 @@ public sealed class PullBookTests {
     public void 人がアーカイブすると未配信の変化として残る() {
         var (book, created) = PullBook.Empty.Create(Draft("repo", "feature/a"), Now);
 
-        var (after, result) = book.ChangeState(created.Pull!.Id, PullState.Archived, MessageAuthor.Human, Now)!.Value;
+        var (after, result) = book.ChangeState(created.Pull!.Id, PullState.Archived, Actor.Human, Now)!.Value;
 
         Assert.Equal(PullState.Archived, result.Pull!.State);
         var item = Assert.Single(after.CollectUndeliveredStateChanges(new HashSet<string>(["p-1"])));
@@ -64,9 +64,9 @@ public sealed class PullBookTests {
     [Fact]
     public void Claudeが戻したらそれより前の変化も配信済みにする() {
         var (book, created) = PullBook.Empty.Create(Draft("repo", "feature/a"), Now);
-        book = book.ChangeState(created.Pull!.Id, PullState.Archived, MessageAuthor.Human, Now)!.Value.Book;
+        book = book.ChangeState(created.Pull!.Id, PullState.Archived, Actor.Human, Now)!.Value.Book;
 
-        var (after, result) = book.ChangeState(created.Pull.Id, PullState.Active, MessageAuthor.Agent, Now)!.Value;
+        var (after, result) = book.ChangeState(created.Pull.Id, PullState.Active, Actor.Agent, Now)!.Value;
 
         Assert.Equal(PullState.Active, result.Pull!.State);
         Assert.Empty(after.CollectUndeliveredStateChanges(new HashSet<string>(["p-1"])));
@@ -75,10 +75,10 @@ public sealed class PullBookTests {
     [Fact]
     public void 同じHeadのアクティブなPRがあればアーカイブから戻さない() {
         var (book, first) = PullBook.Empty.Create(Draft("repo", "feature/a"), Now);
-        book = book.ChangeState(first.Pull!.Id, PullState.Archived, MessageAuthor.Human, Now)!.Value.Book;
+        book = book.ChangeState(first.Pull!.Id, PullState.Archived, Actor.Human, Now)!.Value.Book;
         var (withSecond, second) = book.Create(Draft("repo", "feature/a"), Now);
 
-        var (after, result) = withSecond.ChangeState(first.Pull.Id, PullState.Active, MessageAuthor.Agent, Now)!.Value;
+        var (after, result) = withSecond.ChangeState(first.Pull.Id, PullState.Active, Actor.Agent, Now)!.Value;
 
         Assert.Null(result.Pull);
         Assert.Equal(second.Pull!.Id, result.Duplicate!.Id);
@@ -89,7 +89,7 @@ public sealed class PullBookTests {
     public void すでにその状態なら変化を記録しない() {
         var (book, created) = PullBook.Empty.Create(Draft("repo", "feature/a"), Now);
 
-        var (after, _) = book.ChangeState(created.Pull!.Id, PullState.Active, MessageAuthor.Human, Now)!.Value;
+        var (after, _) = book.ChangeState(created.Pull!.Id, PullState.Active, Actor.Human, Now)!.Value;
 
         Assert.Same(book, after);
     }

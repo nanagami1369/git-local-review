@@ -6,12 +6,10 @@ namespace LocalReview.Applications;
 /// <param name="Range">解決済みの範囲。</param>
 /// <param name="Files">変更されたファイル。</param>
 /// <param name="Statuses">パスをキーにした現在のステータス。</param>
-/// <param name="OpenThreads">パスをキーにした未解決のスレッドの数。スレッドのないファイルは含まない。</param>
 public sealed record ReviewedChangeSet(
     ResolvedRange Range,
     IReadOnlyList<FileChange> Files,
-    IReadOnlyDictionary<string, ReviewStatus> Statuses,
-    IReadOnlyDictionary<string, int> OpenThreads);
+    IReadOnlyDictionary<string, ReviewStatus> Statuses);
 
 /// <summary>
 /// ファイルごとのステータスを PR ごとに扱う。ステータスは「パスと内容の組」に付けるので、内容が変われば自動で未設定に戻る。
@@ -19,21 +17,16 @@ public sealed record ReviewedChangeSet(
 /// </summary>
 /// <param name="pullService">PR サービス。</param>
 /// <param name="diffService">差分取得サービス。</param>
-/// <param name="threadService">スレッドサービス。</param>
-/// <param name="store">ステータスのストア。</param>
+/// <param name="store">ステータスと、最後に開いたファイルのストア。</param>
 /// <param name="timeProvider">TimeProvider。</param>
-public sealed class ReviewStatusService(
-    PullService pullService, DiffService diffService, ThreadService threadService, IReviewStateStore store, TimeProvider timeProvider) {
+public sealed class ReviewStatusService(PullService pullService, DiffService diffService, IReviewStateStore store, TimeProvider timeProvider) {
     /// <summary>PR サービス。</summary>
     private readonly PullService _pullService = pullService;
-
-    /// <summary>スレッドサービス。一覧に未解決のスレッドの数を添えるために使う。</summary>
-    private readonly ThreadService _threadService = threadService;
 
     /// <summary>差分取得サービス。</summary>
     private readonly DiffService _diffService = diffService;
 
-    /// <summary>ステータスのストア。</summary>
+    /// <summary>ステータスと、最後に開いたファイルのストア。</summary>
     private readonly IReviewStateStore _store = store;
 
     /// <summary>TimeProvider。</summary>
@@ -48,24 +41,30 @@ public sealed class ReviewStatusService(
         return await AttachStatusesAsync(pullId, await _diffService.GetChangesAsync(pull, cancellationToken), cancellationToken);
     }
 
+    /// <summary>PR の今の範囲で1ファイルの差分を取得する。開いたファイルとして記録し、サーバーの再起動後に同じファイルから再開できるようにする。</summary>
+    /// <param name="pullId">PR の ID。</param>
+    /// <param name="path">ファイルのパス。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>サイドバイサイドの差分。</returns>
+    public async Task<FileView> GetFileAsync(string pullId, string path, CancellationToken cancellationToken) {
+        var pull = await _pullService.GetAsync(pullId, cancellationToken);
+        var file = await _diffService.GetFileAsync(pull, path, cancellationToken);
+        await _store.SaveLastFileAsync(pullId, path, cancellationToken);
+        return file;
+    }
+
     /// <summary>変更の一覧に現在のステータスを付ける。</summary>
     /// <param name="pullId">PR の ID。</param>
     /// <param name="changes">変更の一覧。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>ステータス付きの変更の一覧。</returns>
     private async Task<ReviewedChangeSet> AttachStatusesAsync(string pullId, ChangeSet changes, CancellationToken cancellationToken) {
-        var marksTask = _store.LoadMarksAsync(pullId, cancellationToken);
-        var threadsTask = _threadService.CountOpenThreadsAsync(pullId, cancellationToken);
-        var marks = await marksTask;
-        var openThreads = await threadsTask;
+        var marks = await _store.LoadMarksAsync(pullId, cancellationToken);
         var statuses = changes.Files.ToDictionary(
             file => file.Path,
             file => ReviewMarks.Find(marks, file),
             StringComparer.Ordinal);
-        var threadCounts = changes.Files
-            .Where(file => openThreads.ContainsKey(file.Path))
-            .ToDictionary(file => file.Path, file => openThreads[file.Path], StringComparer.Ordinal);
-        return new ReviewedChangeSet(changes.Range, changes.Files, statuses, threadCounts);
+        return new ReviewedChangeSet(changes.Range, changes.Files, statuses);
     }
 
     /// <summary>PR の今の範囲で表示しているファイルの内容に、ステータスを付ける。</summary>

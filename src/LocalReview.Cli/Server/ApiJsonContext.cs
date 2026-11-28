@@ -25,7 +25,6 @@ public sealed record SessionResponse(IReadOnlyList<string> WaitingRepositories);
 /// <param name="RepositoryMissing">リポジトリが見つからない（移動・削除した）なら <see langword="true"/>。</param>
 /// <param name="CreatedAt">起票日時。</param>
 /// <param name="UpdatedAt">最後に更新した日時。</param>
-/// <param name="AwaitingHuman">未解決で、最後のメッセージが Claude のスレッドの数（ユーザーが読むべき件数）。</param>
 public sealed record PullSummary(
     string Id,
     string Title,
@@ -36,8 +35,7 @@ public sealed record PullSummary(
     string Repository,
     bool RepositoryMissing,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt,
-    int AwaitingHuman);
+    DateTimeOffset UpdatedAt);
 
 /// <summary>UI の PR 一覧。</summary>
 /// <param name="Pulls">PR。状態に関係なくすべて。</param>
@@ -73,25 +71,12 @@ public sealed record PullDetailResponse(
 /// <param name="Status">付けるステータス。</param>
 public sealed record StatusRequest(string Path, ReviewStatus Status);
 
-/// <summary>スレッドの作成リクエスト。</summary>
-/// <param name="Path">ファイルのパス。</param>
-/// <param name="Side">コメントする列。</param>
-/// <param name="StartLine">範囲の最初の行番号。</param>
-/// <param name="EndLine">範囲の最後の行番号。</param>
-/// <param name="Body">最初のメッセージの本文。</param>
-public sealed record CreateThreadRequest(string Path, ThreadSide Side, int StartLine, int EndLine, string Body);
-
-/// <summary>メッセージの追加リクエスト。</summary>
-/// <param name="Body">本文。</param>
-public sealed record MessageRequest(string Body);
-
 /// <summary>サーバーの状態。lr status 用。</summary>
 /// <param name="ProcessId">サーバーのプロセス ID。</param>
 /// <param name="AgentWaiting">lr wait が待機中なら <see langword="true"/>。リポジトリを問い合わせたときは、そのリポジトリを待ち受けているか。</param>
 /// <param name="Repository">問い合わせたフォルダーを含むリポジトリの作業ツリーのルート。指定しなかった、またはリポジトリの外なら <see langword="null"/>。</param>
 /// <param name="ActivePulls">そのリポジトリのアクティブな PR の数。</param>
-/// <param name="AwaitingThreads">そのリポジトリのアクティブな PR で、Claude の返事を待っているスレッドの数。</param>
-public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Repository, int ActivePulls, int AwaitingThreads);
+public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Repository, int ActivePulls);
 
 /// <summary>Claude に渡す PR。</summary>
 /// <param name="Id">PR の ID。</param>
@@ -103,8 +88,6 @@ public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Re
 /// <param name="Repository">リポジトリの作業ツリーのルート（最後に起票した作業ツリー）。</param>
 /// <param name="CreatedAt">起票日時。</param>
 /// <param name="UpdatedAt">最後に更新した日時。</param>
-/// <param name="OpenThreads">未解決のスレッドの数。</param>
-/// <param name="AwaitingThreads">Claude の返事を待っているスレッドの数。</param>
 public sealed record AgentPull(
     string Id,
     string Title,
@@ -114,9 +97,7 @@ public sealed record AgentPull(
     string State,
     string Repository,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt,
-    int OpenThreads,
-    int AwaitingThreads);
+    DateTimeOffset UpdatedAt);
 
 /// <summary>lr pr list の出力。</summary>
 /// <param name="Pulls">PR。起票順。</param>
@@ -127,14 +108,24 @@ public sealed record AgentPullsResponse(IReadOnlyList<AgentPull> Pulls);
 /// <param name="ArchivedSameHead">同じ Head のアーカイブ済みの PR の ID。なければ <see langword="null"/>。</param>
 public sealed record AgentPullCreated(AgentPull Pull, string? ArchivedSameHead);
 
+/// <summary>Claude に渡す PR の要約。イベントに添える。</summary>
+/// <param name="Id">PR の ID。</param>
+/// <param name="Title">タイトル。</param>
+/// <param name="Repository">リポジトリの作業ツリーのルート（最後に起票した作業ツリー）。</param>
+public sealed record AgentPullReference(string Id, string Title, string Repository);
+
+/// <summary>Claude に渡すイベント。</summary>
+/// <param name="Type"><c>pull.archived</c> か <c>pull.unarchived</c>。</param>
+/// <param name="Pull">対象の PR。</param>
+public sealed record AgentEventView(string Type, AgentPullReference Pull);
+
+/// <summary>lr wait の出力。</summary>
+/// <param name="Events">配信するイベント。</param>
+public sealed record AgentEventsResponse(IReadOnlyList<AgentEventView> Events);
+
 /// <summary>PR が起票・更新されたこと、または差分が変わった可能性があることを UI に通知するイベント。</summary>
 /// <param name="PullId">PR の ID。</param>
 public sealed record PullChangedEvent(string PullId);
-
-/// <summary>スレッドが変わったことを UI に通知するイベント。</summary>
-/// <param name="PullId">スレッドの PR の ID。</param>
-/// <param name="Path">変わったスレッドのファイルのパス。</param>
-public sealed record ThreadsChangedEvent(string PullId, string Path);
 
 /// <summary>lr wait の待機状態を UI に通知するイベント。</summary>
 /// <param name="WaitingRepositories">lr wait が待ち受けているリポジトリのキー。</param>
@@ -155,16 +146,9 @@ public sealed record AgentStateEvent(IReadOnlyList<string> WaitingRepositories);
 [JsonSerializable(typeof(ReviewedChangeSet))]
 [JsonSerializable(typeof(StatusRequest))]
 [JsonSerializable(typeof(FileView))]
-[JsonSerializable(typeof(ReviewFileView))]
-[JsonSerializable(typeof(ReviewThread))]
-[JsonSerializable(typeof(CreateThreadRequest))]
-[JsonSerializable(typeof(MessageRequest))]
 [JsonSerializable(typeof(PullChangedEvent))]
-[JsonSerializable(typeof(ThreadsChangedEvent))]
 [JsonSerializable(typeof(AgentStateEvent))]
-[JsonSerializable(typeof(AgentThreadsResponse))]
 [JsonSerializable(typeof(AgentEventsResponse))]
-[JsonSerializable(typeof(AgentReplyResponse))]
 [JsonSerializable(typeof(CreatePullRequest))]
 [JsonSerializable(typeof(EditPullRequest))]
 [JsonSerializable(typeof(AgentPull))]
@@ -178,7 +162,6 @@ public sealed partial class ApiJsonContext : JsonSerializerContext;
     JsonSerializerDefaults.Web,
     WriteIndented = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(AgentThreadsResponse))]
 [JsonSerializable(typeof(AgentEventsResponse))]
 [JsonSerializable(typeof(AgentPull))]
 [JsonSerializable(typeof(AgentPullsResponse))]
