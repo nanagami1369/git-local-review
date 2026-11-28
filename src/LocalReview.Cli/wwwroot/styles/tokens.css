@@ -20,6 +20,8 @@
   --deleted-number: #f9d8d8;
   --added-line: #e8f6ec;
   --added-number: #cdeed6;
+  --deleted-inline: #f7b9b9;
+  --added-inline: #a9e5b9;
   --empty-line: #f1f3f5;
   --deleted-text: #b42323;
   --added-text: #1a7f37;
@@ -91,6 +93,8 @@
     --deleted-number: #4b2428;
     --added-line: #1b3324;
     --added-number: #20442c;
+    --deleted-inline: #6e2b31;
+    --added-inline: #2a6139;
     --empty-line: #1b1e22;
     --deleted-text: #f08a8a;
     --added-text: #6fcf8a;

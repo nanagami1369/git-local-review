@@ -4,7 +4,11 @@ namespace LocalReview.Models;
 /// <param name="Number">行番号。</param>
 /// <param name="Text">行の内容。</param>
 /// <param name="Kind">行の種類。</param>
-public sealed record SideBySideCell(int Number, string Text, DiffLineKind Kind);
+/// <param name="Changes">
+/// 行の中で変わった範囲。対にした削除行と追加行を比べられたときだけ持つ。
+/// それ以外は <see langword="null"/>（行全体が変わったものとして扱う）。
+/// </param>
+public sealed record SideBySideCell(int Number, string Text, DiffLineKind Kind, IReadOnlyList<TextSpan>? Changes = null);
 
 /// <summary>サイドバイサイドの差分表示の1行。</summary>
 /// <param name="Left">old 側の行。old 側に対応する行がなければ <see langword="null"/>。</param>
@@ -59,7 +63,7 @@ public static class SideBySideBuilder {
         return rows;
     }
 
-    /// <summary>バッファした削除行と追加行を対にして行一覧へ書き出し、バッファをクリアする。</summary>
+    /// <summary>バッファした削除行と追加行を対にして行一覧へ書き出し、バッファをクリアする。対にした行は、行の中で変わった範囲も求める。</summary>
     /// <param name="rows">書き出し先の行一覧。</param>
     /// <param name="deleted">バッファした削除行。</param>
     /// <param name="added">バッファした追加行。</param>
@@ -72,6 +76,10 @@ public static class SideBySideBuilder {
             var right = i < added.Count
                 ? new SideBySideCell(added[i].NewNumber!.Value, added[i].Text, DiffLineKind.Added)
                 : null;
+            if (left is not null && right is not null && InlineDiff.Compute(left.Text, right.Text) is { } changes) {
+                left = left with { Changes = changes.Old };
+                right = right with { Changes = changes.New };
+            }
             rows.Add(new SideBySideRow(left, right, false));
         }
         deleted.Clear();

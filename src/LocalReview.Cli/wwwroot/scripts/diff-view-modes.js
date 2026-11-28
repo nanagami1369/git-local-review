@@ -10,6 +10,8 @@
 // - includes(row): その行を表示するか
 // - createRow(row, highlighted): 行（tr）を作る。highlighted は highlightView の戻り値（ハイライトしないファイルは null）
 
+import { markInlineChanges } from "./inline-changes.js";
+
 /** 行の左右の内容に応じた背景のクラス。 */
 function cellCss(cell) {
   if (!cell) { return "is-empty"; }
@@ -28,7 +30,7 @@ function fillCode(code, cell, highlightedLines) {
   }
 }
 
-/** 変更前と変更後を左右に並べた行。行番号とコードが2組。 */
+/** 変更前と変更後を左右に並べた行。行番号とコードが2組。対にした削除行と追加行は、行の中で変わった範囲も強調する。 */
 function createSplitRow(row, highlighted) {
   const tr = document.createElement("tr");
   tr.className = "diff-row";
@@ -42,6 +44,7 @@ function createSplitRow(row, highlighted) {
     if (cell) {
       number.textContent = String(cell.number);
       fillCode(code, cell, highlighted?.[side]);
+      markInlineChanges(code, cell.changes);
     }
     tr.append(number, code);
   }

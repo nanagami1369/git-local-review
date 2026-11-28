@@ -76,6 +76,20 @@ public sealed class SideBySideBuilderTests {
         Assert.False(rows[0].IsGap);
     }
 
+    [Fact]
+    public void 対にした削除行と追加行には行の中で変わった範囲を付ける() {
+        var diff = Diff(new DiffHunk(1, 1, [
+            Context(1, 1, "a"), Deleted(2, "x = 1;"), Added(2, "x = 2;"), Added(3, "y = 3;"),
+        ]));
+
+        var rows = SideBySideBuilder.Build(diff);
+
+        Assert.Null(rows[0].Left!.Changes);
+        Assert.Equal([new TextSpan(4, 1)], rows[1].Left!.Changes);
+        Assert.Equal([new TextSpan(4, 1)], rows[1].Right!.Changes);
+        Assert.Null(rows[2].Right!.Changes);
+    }
+
     private static FileDiff Diff(params DiffHunk[] hunks) {
         return new FileDiff(false, hunks);
     }

@@ -102,6 +102,10 @@
 .code-cell.is-added { background: var(--added-line); }
 .line-number.is-empty, .code-cell.is-empty { background: var(--empty-line); }
 
+/* 行の中で変わった範囲 */
+.code-cell.is-deleted .inline-change { background: var(--deleted-inline); }
+.code-cell.is-added .inline-change { background: var(--added-inline); }
+
 /* サーバーが省いた区間（⋯）と、省略した区間 */
 
 .diff-gap td, .diff-fold td {
