@@ -37,6 +37,10 @@ const state = {
   refreshQueued: false,
   /** 表示中のファイルのハイライト結果（highlightView の戻り値）。ハイライトしないファイルは null。 */
   highlightedLines: null,
+  /** 表示中のファイル（/file のレスポンス）。省略の切り替えで描き直すときに使う。 */
+  fileView: null,
+  /** 変更のない行を省略して表示するか。保存しないので、再読み込みで On に戻る。 */
+  isFolding: true,
   /** 差分を一度でも読み込んだか。「ファイル」タブを初めて開いたときに読み込む。 */
   filesLoaded: false,
   /** lr wait が待ち受けているリポジトリのキー。 */
@@ -913,6 +917,123 @@ function createRow(row) {
   return tr;
 }
 
+// ---- 変更のない行の省略 ----
+
+/** 変更のない行が続くとき、変更箇所の前後に残す行数。 */
+const FOLD_CONTEXT = 3;
+/** 残す行を除いて、これだけ以上の変更のない行が続くときに省略する。 */
+const FOLD_MIN_LINES = 8;
+
+/** 差分の表の行（tr）から、その行が表す差分の行を引く。省略の行は、省略した最初の行を表す。 */
+const rowOfElement = new WeakMap();
+/** 差分の行から、それを表示している行（tr）を引く。省略した行は、省略の行を指す。 */
+let elementOfRow = new Map();
+
+function isUnchanged(row) {
+  return !row.isGap && row.left?.kind === "Context" && row.right?.kind === "Context";
+}
+
+/** 変更のない行が長く続く区間を省略し、[{ rows } | { folded: rows }] の並びにする。 */
+function foldRows(rows) {
+  const segments = [];
+  let index = 0;
+  while (index < rows.length) {
+    if (!isUnchanged(rows[index])) {
+      segments.push({ rows: [rows[index]] });
+      index++;
+      continue;
+    }
+    let end = index;
+    while (end < rows.length && isUnchanged(rows[end])) { end++; }
+    const run = rows.slice(index, end);
+    const keepBefore = index === 0 ? 0 : FOLD_CONTEXT;
+    const keepAfter = end === rows.length ? 0 : FOLD_CONTEXT;
+    if (run.length - keepBefore - keepAfter >= FOLD_MIN_LINES) {
+      segments.push({ rows: run.slice(0, keepBefore) });
+      segments.push({ folded: run.slice(keepBefore, run.length - keepAfter) });
+      segments.push({ rows: run.slice(run.length - keepAfter) });
+    } else {
+      segments.push({ rows: run });
+    }
+    index = end;
+  }
+  return segments;
+}
+
+/** 差分の行の表示を作り、行との対応を記録する。 */
+function createDiffRow(row) {
+  const tr = row.isGap ? createGapRow() : createRow(row);
+  rowOfElement.set(tr, row);
+  elementOfRow.set(row, tr);
+  return tr;
+}
+
+/** 省略した区間の行。ボタンでその区間だけ広げられる。 */
+function createFoldRow(folded) {
+  const tr = document.createElement("tr");
+  tr.className = "diff-fold";
+  const td = document.createElement("td");
+  td.colSpan = 4;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "diff-fold-expand";
+  button.textContent = `⋯ 変更のない ${folded.length} 行を表示`;
+  button.addEventListener("click", () => {
+    const fragment = document.createDocumentFragment();
+    folded.forEach((row) => fragment.append(createDiffRow(row)));
+    tr.replaceWith(fragment);
+  });
+  td.append(button);
+  tr.append(td);
+  rowOfElement.set(tr, folded[0]);
+  folded.forEach((row) => elementOfRow.set(row, tr));
+  return tr;
+}
+
+/** 差分ビューの上端に見えている行（tr）を返す。 */
+function topVisibleRow() {
+  const view = elements.diffView;
+  const header = view.querySelector(".file-header");
+  const top = view.getBoundingClientRect().top + (header?.offsetHeight ?? 0);
+  for (const tr of view.querySelectorAll("tbody > tr")) {
+    if (tr.getBoundingClientRect().bottom > top) { return tr; }
+  }
+  return null;
+}
+
+/** 省略の On / Off を切り替える。上端に見えていた行が、切り替え後も同じ高さに来るようにする。 */
+function toggleFolding() {
+  state.isFolding = !state.isFolding;
+  renderFoldToggle();
+  if (!state.fileView) { return; }
+  const view = elements.diffView;
+  const anchor = topVisibleRow();
+  const anchorRow = anchor ? rowOfElement.get(anchor) : null;
+  const offset = anchor ? anchor.getBoundingClientRect().top - view.getBoundingClientRect().top : 0;
+  renderFile(state.fileView);
+  const target = anchorRow ? elementOfRow.get(anchorRow) : null;
+  if (target) {
+    view.scrollTop += target.getBoundingClientRect().top - view.getBoundingClientRect().top - offset;
+  }
+}
+
+function renderFoldToggle() {
+  document.getElementById("fold-toggle").setAttribute("aria-pressed", String(state.isFolding));
+}
+
+/** 省略のボタンと Ctrl+M で、省略を切り替えられるようにする。 */
+function setupFoldToggle() {
+  document.getElementById("fold-toggle").addEventListener("click", toggleFolding);
+  document.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) { return; }
+    if (event.key.toLowerCase() !== "m") { return; }
+    if (event.target.closest?.("input, textarea, select, [contenteditable]")) { return; }
+    event.preventDefault();
+    toggleFolding();
+  });
+  renderFoldToggle();
+}
+
 function createGapRow() {
   const tr = document.createElement("tr");
   tr.className = "diff-gap";
@@ -924,6 +1045,7 @@ function createGapRow() {
 }
 
 function renderFile(file) {
+  state.fileView = file;
   const change = file.change;
   const label = CHANGE_LABELS[change.kind] ?? CHANGE_LABELS.Modified;
   const fragment = document.createDocumentFragment();
@@ -1002,8 +1124,16 @@ function createTable(rows) {
   thead.append(headRow);
 
   const tbody = document.createElement("tbody");
-  for (const row of rows) {
-    tbody.append(row.isGap ? createGapRow() : createRow(row));
+  elementOfRow = new Map();
+  const segments = state.isFolding ? foldRows(rows) : [{ rows }];
+  for (const segment of segments) {
+    if (segment.folded) {
+      tbody.append(createFoldRow(segment.folded));
+      continue;
+    }
+    for (const row of segment.rows) {
+      tbody.append(createDiffRow(row));
+    }
   }
   table.append(colgroup, thead, tbody);
   return table;
@@ -1321,6 +1451,7 @@ async function selectFile(path) {
 async function loadFile() {
   const path = state.selectedPath;
   if (!path) {
+    state.fileView = null;
     elements.diffView.replaceChildren(createMessage(state.files.length ? "左の一覧からファイルを選んでください。" : "この範囲に変更はありません。"));
     renderChangeMap();
     return;
@@ -1700,6 +1831,7 @@ async function initPullPage() {
   applyLayout();
   setupFileListResizer();
   setupChangeMap();
+  setupFoldToggle();
   document.getElementById("reload").addEventListener("click", () => {
     loadChanges();
   });

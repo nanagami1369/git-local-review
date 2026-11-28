@@ -403,11 +403,16 @@ button:focus-visible, input:focus-visible {
   color: var(--text-muted);
 }
 
-.range-reset, .reload, .server-stop {
+.range-reset, .reload, .fold-toggle, .server-stop {
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface-raised);
+}
+
+.fold-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--selected);
 }
 
 .worktree-name {
@@ -783,12 +788,18 @@ button:focus-visible, input:focus-visible {
 .code-cell.is-added { background: var(--added-line); }
 .line-number.is-empty, .code-cell.is-empty { background: var(--empty-line); }
 
-.diff-gap td {
+.diff-gap td, .diff-fold td {
   padding: 2px 8px;
   border-block: 1px solid var(--border);
   background: var(--surface-muted);
   color: var(--text-muted);
   font-family: var(--font-ui);
+}
+
+.diff-fold-expand {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
 }
 
 .diff-message {
