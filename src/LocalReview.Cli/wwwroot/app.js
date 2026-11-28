@@ -41,6 +41,8 @@ const state = {
   fileView: null,
   /** 変更のない行を省略して表示するか。保存しないので、再読み込みで On に戻る。 */
   isFolding: true,
+  /** 差分の表示のしかた。"split" は変更前と変更後を左右に並べる、"after" は変更後だけを表示する。保存しない。 */
+  viewMode: "split",
   /** 差分を一度でも読み込んだか。「ファイル」タブを初めて開いたときに読み込む。 */
   filesLoaded: false,
   /** lr wait が待ち受けているリポジトリのキー。 */
@@ -962,10 +964,25 @@ function foldRows(rows) {
 
 /** 差分の行の表示を作り、行との対応を記録する。 */
 function createDiffRow(row) {
-  const tr = row.isGap ? createGapRow() : createRow(row);
+  let tr;
+  if (row.isGap) {
+    tr = createGapRow();
+  } else if (state.viewMode === "after") {
+    tr = createAfterRow(row);
+  } else {
+    tr = createRow(row);
+  }
   rowOfElement.set(tr, row);
   elementOfRow.set(row, tr);
   return tr;
+}
+
+/** 差分の行を tbody に足す。変更後のファイルの表示では、変更後にない行（削除だけの行）を出さない。 */
+function appendDiffRows(tbody, rows) {
+  for (const row of rows) {
+    if (state.viewMode === "after" && !row.isGap && !row.right) { continue; }
+    tbody.append(createDiffRow(row));
+  }
 }
 
 /** 省略した区間の行。ボタンでその区間だけ広げられる。 */
@@ -973,12 +990,13 @@ function createFoldRow(folded) {
   const tr = document.createElement("tr");
   tr.className = "diff-fold";
   const td = document.createElement("td");
-  td.colSpan = 4;
+  td.colSpan = columnCount();
   const button = document.createElement("button");
   button.type = "button";
   button.className = "diff-fold-expand";
   button.textContent = `⋯ 変更のない ${folded.length} 行を表示`;
   button.addEventListener("click", () => {
+    // 省略するのは変更のない行だけなので、削除の印は付かない。
     const fragment = document.createDocumentFragment();
     folded.forEach((row) => fragment.append(createDiffRow(row)));
     tr.replaceWith(fragment);
@@ -1001,24 +1019,67 @@ function topVisibleRow() {
   return null;
 }
 
-/** 省略の On / Off を切り替える。上端に見えていた行が、切り替え後も同じ高さに来るようにする。 */
-function toggleFolding() {
-  state.isFolding = !state.isFolding;
-  renderFoldToggle();
+/**
+ * 差分の行を表示している行（tr）を返す。表示していない行（変更後だけの表示での削除行）なら、その後で最初に表示している行を返す。
+ */
+function elementOfRowOrNext(row) {
+  const rows = state.fileView.rows;
+  for (let i = rows.indexOf(row); i >= 0 && i < rows.length; i++) {
+    const element = elementOfRow.get(rows[i]);
+    if (element) { return element; }
+  }
+  return null;
+}
+
+/** 表示中のファイルを描き直す。上端に見えていた行が、描き直した後も同じ高さに来るようにする。 */
+function rerenderKeepingTop() {
   if (!state.fileView) { return; }
   const view = elements.diffView;
   const anchor = topVisibleRow();
   const anchorRow = anchor ? rowOfElement.get(anchor) : null;
   const offset = anchor ? anchor.getBoundingClientRect().top - view.getBoundingClientRect().top : 0;
   renderFile(state.fileView);
-  const target = anchorRow ? elementOfRow.get(anchorRow) : null;
+  const target = anchorRow ? elementOfRowOrNext(anchorRow) : null;
   if (target) {
     view.scrollTop += target.getBoundingClientRect().top - view.getBoundingClientRect().top - offset;
   }
 }
 
+/** 省略の On / Off を切り替える。変更後のファイルの表示では省略しないので、何もしない。 */
+function toggleFolding() {
+  if (state.viewMode !== "split") { return; }
+  state.isFolding = !state.isFolding;
+  renderFoldToggle();
+  rerenderKeepingTop();
+}
+
+/** 差分の表示のしかたを変える。 */
+function changeViewMode(mode) {
+  if (state.viewMode === mode) { return; }
+  state.viewMode = mode;
+  renderViewModeSelector();
+  renderFoldToggle();
+  rerenderKeepingTop();
+}
+
+function renderViewModeSelector() {
+  for (const option of document.querySelectorAll(".view-mode-option")) {
+    option.setAttribute("aria-checked", String(option.dataset.mode === state.viewMode));
+  }
+}
+
+function setupViewModeSelector() {
+  for (const option of document.querySelectorAll(".view-mode-option")) {
+    option.addEventListener("click", () => changeViewMode(option.dataset.mode));
+  }
+  renderViewModeSelector();
+}
+
+/** 省略のボタンの状態を表示に反映する。変更後のファイルの表示では押せなくする。 */
 function renderFoldToggle() {
-  document.getElementById("fold-toggle").setAttribute("aria-pressed", String(state.isFolding));
+  const button = document.getElementById("fold-toggle");
+  button.setAttribute("aria-pressed", String(state.isFolding));
+  button.disabled = state.viewMode !== "split";
 }
 
 /** 省略のボタンと Ctrl+M で、省略を切り替えられるようにする。 */
@@ -1034,11 +1095,36 @@ function setupFoldToggle() {
   renderFoldToggle();
 }
 
+/** 差分の表の列数。左右なら行番号とコードが2組、変更後だけなら1組。 */
+function columnCount() {
+  return state.viewMode === "split" ? 4 : 2;
+}
+
+/** 変更後のファイルの表示の行。行番号とコードの2列で、差分の色は付けない。 */
+function createAfterRow(row) {
+  const cell = row.right;
+  const tr = document.createElement("tr");
+  tr.className = "diff-row";
+  const number = document.createElement("td");
+  number.className = "line-number";
+  number.textContent = String(cell.number);
+  const code = document.createElement("td");
+  code.className = "code-cell";
+  const highlighted = state.highlightedLines?.new?.get(cell.number);
+  if (highlighted) {
+    code.append(highlighted.cloneNode(true));
+  } else {
+    code.textContent = cell.text;
+  }
+  tr.append(number, code);
+  return tr;
+}
+
 function createGapRow() {
   const tr = document.createElement("tr");
   tr.className = "diff-gap";
   const td = document.createElement("td");
-  td.colSpan = 4;
+  td.colSpan = columnCount();
   td.textContent = "⋯";
   tr.append(td);
   return tr;
@@ -1083,11 +1169,14 @@ function renderFile(file) {
     fragment.append(createMessage("バイナリファイルのため、差分は表示しません。"));
   } else if (file.rows.length === 0) {
     fragment.append(createMessage("行の変更はありません。"));
+  } else if (state.viewMode === "after" && change.kind === "Deleted") {
+    fragment.append(createMessage("このファイルは削除されたため、変更後の内容はありません。"));
   } else {
     state.highlightedLines = highlightView(file);
     const frame = document.createElement("div");
     frame.className = "diff-table-frame";
-    frame.append(createTable(file.rows), createDiffResizer());
+    frame.append(createTable(file.rows));
+    if (state.viewMode === "split") { frame.append(createDiffResizer()); }
     diffFrameObserver.disconnect();
     diffFrameObserver.observe(frame);
     fragment.append(frame);
@@ -1104,10 +1193,14 @@ function createMessage(text) {
 }
 
 function createTable(rows) {
+  const isSplit = state.viewMode === "split";
   const table = document.createElement("table");
   table.className = "side-by-side";
   const colgroup = document.createElement("colgroup");
-  for (const css of ["line-number-column", "code-column is-left", "line-number-column", "code-column is-right"]) {
+  const columns = isSplit
+    ? ["line-number-column", "code-column is-left", "line-number-column", "code-column is-right"]
+    : ["line-number-column", "code-column"];
+  for (const css of columns) {
     const col = document.createElement("col");
     col.className = css;
     colgroup.append(col);
@@ -1115,7 +1208,8 @@ function createTable(rows) {
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
   headRow.className = "side-header";
-  for (const item of sideItems()) {
+  const items = sideItems();
+  for (const item of isSplit ? items : items.slice(1)) {
     const th = document.createElement("th");
     th.colSpan = 2;
     renderPoint(th, item);
@@ -1125,15 +1219,14 @@ function createTable(rows) {
 
   const tbody = document.createElement("tbody");
   elementOfRow = new Map();
-  const segments = state.isFolding ? foldRows(rows) : [{ rows }];
+  // 変更後のファイルの表示には差分がないので、省略しない。
+  const segments = state.isFolding && isSplit ? foldRows(rows) : [{ rows }];
   for (const segment of segments) {
     if (segment.folded) {
       tbody.append(createFoldRow(segment.folded));
       continue;
     }
-    for (const row of segment.rows) {
-      tbody.append(createDiffRow(row));
-    }
+    appendDiffRows(tbody, segment.rows);
   }
   table.append(colgroup, thead, tbody);
   return table;
@@ -1332,10 +1425,9 @@ function collectChangeRuns() {
   const runs = [];
   const open = { deleted: null, added: null };
   for (const row of view.querySelectorAll("tbody > tr")) {
-    const cells = row.cells;
     const changed = {
-      deleted: cells.length === 4 && cells[1].classList.contains("is-deleted"),
-      added: cells.length === 4 && cells[3].classList.contains("is-added"),
+      deleted: row.querySelector(".code-cell.is-deleted") !== null,
+      added: row.querySelector(".code-cell.is-added") !== null,
     };
     for (const kind of ["deleted", "added"]) {
       if (!changed[kind]) {
@@ -1355,11 +1447,11 @@ function collectChangeRuns() {
   }));
 }
 
-/** 差分ビューの内容に合わせて、変更の位置の印を描き直す。差分の行がなければ帯を隠す。 */
+/** 差分ビューの内容に合わせて、変更の位置の印を描き直す。差分の行がないときと、変更後のファイルの表示では帯を隠す。 */
 function renderChangeMap() {
   const map = elements.changeMap;
   const view = elements.diffView;
-  if (!view.querySelector("tr.diff-row")) {
+  if (state.viewMode !== "split" || !view.querySelector("tr.diff-row")) {
     map.hidden = true;
     map.replaceChildren();
     return;
@@ -1832,6 +1924,7 @@ async function initPullPage() {
   setupFileListResizer();
   setupChangeMap();
   setupFoldToggle();
+  setupViewModeSelector();
   document.getElementById("reload").addEventListener("click", () => {
     loadChanges();
   });
