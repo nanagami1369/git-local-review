@@ -633,9 +633,55 @@ button:focus-visible, input:focus-visible {
 
 /* 差分表示 */
 
+.diff-pane {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .diff-view {
   min-width: 0;
   overflow: auto;
+}
+
+/*
+ * 変更の位置（差分の右端の帯）。左半分に変更前の削除、右半分に変更後の追加を置く。
+ * 幅、色の濃さ、見えている範囲の表示は VS Code の差分エディターの概要ルーラーに合わせる。
+ * 印は最小の高さに広げると重なることがあるので、半透明にせず背景と混ぜた色にする（重なっても濃くならない）。
+ */
+
+.change-map {
+  position: relative;
+  width: 30px;
+  background: var(--surface);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.change-map[hidden] { display: none; }
+
+.change-map-mark {
+  position: absolute;
+  width: 50%;
+}
+
+.change-map-mark.is-deleted {
+  left: 0;
+  background: color-mix(in srgb, var(--deleted-text) 40%, var(--surface));
+}
+
+.change-map-mark.is-added {
+  right: 0;
+  background: color-mix(in srgb, var(--added-text) 40%, var(--surface));
+}
+
+.change-map-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--text-muted) 25%, transparent);
+  pointer-events: none;
 }
 
 .diff-placeholder {

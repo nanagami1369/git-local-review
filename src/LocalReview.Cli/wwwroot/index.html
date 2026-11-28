@@ -79,9 +79,12 @@
           <ul class="file-list-items" id="file-items"></ul>
           <div class="pane-resizer" id="file-list-resizer" role="separator" aria-orientation="vertical" aria-label="ファイル一覧の幅" title="ドラッグで幅を変更（ダブルクリックで元に戻す）"></div>
         </nav>
-        <main class="diff-view" id="diff-view">
-          <p class="diff-placeholder">左の一覧からファイルを選んでください。</p>
-        </main>
+        <div class="diff-pane">
+          <main class="diff-view" id="diff-view">
+            <p class="diff-placeholder">左の一覧からファイルを選んでください。</p>
+          </main>
+          <div class="change-map" id="change-map" aria-hidden="true" title="クリックかドラッグでその位置へ移動" hidden></div>
+        </div>
       </div>
     </section>
   </div>

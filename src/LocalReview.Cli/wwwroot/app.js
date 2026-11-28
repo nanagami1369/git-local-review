@@ -48,6 +48,7 @@ const elements = {
   fileItems: document.getElementById("file-items"),
   fileSummary: document.getElementById("file-summary"),
   diffView: document.getElementById("diff-view"),
+  changeMap: document.getElementById("change-map"),
   worktreeName: document.getElementById("worktree-name"),
   connectionNotice: document.getElementById("connection-notice"),
   errorToast: document.getElementById("error-toast"),
@@ -970,6 +971,7 @@ function renderFile(file) {
     fragment.append(frame);
   }
   elements.diffView.replaceChildren(fragment);
+  renderChangeMap();
 }
 
 function createMessage(text) {
@@ -1113,8 +1115,14 @@ function updateDiffColumns() {
   column.style.width = `${Math.max(0, Math.round(codeWidth * layout.diffSplit))}px`;
 }
 
-/** 表の幅が変わったら（ウィンドウやファイル一覧の幅の変更）左右の幅を計算し直す。 */
-const diffFrameObserver = new ResizeObserver(() => updateDiffColumns());
+/**
+ * 表の大きさが変わったら（ウィンドウやファイル一覧の幅の変更）左右の幅を計算し直す。
+ * 行の折り返しで高さも変わるので、変更の位置の帯も作り直す。
+ */
+const diffFrameObserver = new ResizeObserver(() => {
+  updateDiffColumns();
+  renderChangeMap();
+});
 
 function applyLayout() {
   document.documentElement.style.setProperty("--file-list-width", `${layout.fileListWidth}px`);
@@ -1179,6 +1187,112 @@ function createDiffResizer() {
 /** 行番号の列の幅（px）。CSS の .line-number-column と合わせる。 */
 const LINE_NUMBER_WIDTH = 56;
 
+// ---- 変更の位置（差分の右端の帯） ----
+
+/** 帯の印の最小の高さ（px）。長いファイルの1行だけの変更でも見えるようにする。VS Code の差分エディターに合わせる。 */
+const CHANGE_MARK_MIN_HEIGHT = 4;
+
+/**
+ * 差分の行から、変更前の削除と変更後の追加が続いている範囲を集める。
+ * 位置は差分ビューのスクロール内容の先頭からの px。
+ */
+function collectChangeRuns() {
+  const view = elements.diffView;
+  const origin = view.getBoundingClientRect().top - view.scrollTop;
+  const runs = [];
+  const open = { deleted: null, added: null };
+  for (const row of view.querySelectorAll("tbody > tr")) {
+    const cells = row.cells;
+    const changed = {
+      deleted: cells.length === 4 && cells[1].classList.contains("is-deleted"),
+      added: cells.length === 4 && cells[3].classList.contains("is-added"),
+    };
+    for (const kind of ["deleted", "added"]) {
+      if (!changed[kind]) {
+        open[kind] = null;
+      } else if (open[kind]) {
+        open[kind].last = row;
+      } else {
+        open[kind] = { kind, first: row, last: row };
+        runs.push(open[kind]);
+      }
+    }
+  }
+  return runs.map((run) => ({
+    kind: run.kind,
+    top: run.first.getBoundingClientRect().top - origin,
+    bottom: run.last.getBoundingClientRect().bottom - origin,
+  }));
+}
+
+/** 差分ビューの内容に合わせて、変更の位置の印を描き直す。差分の行がなければ帯を隠す。 */
+function renderChangeMap() {
+  const map = elements.changeMap;
+  const view = elements.diffView;
+  if (!view.querySelector("tr.diff-row")) {
+    map.hidden = true;
+    map.replaceChildren();
+    return;
+  }
+  map.hidden = false;
+  const contentHeight = view.scrollHeight;
+  const fragment = document.createDocumentFragment();
+  for (const run of collectChangeRuns()) {
+    const mark = document.createElement("div");
+    mark.className = `change-map-mark is-${run.kind}`;
+    // 最小の高さに広げたときも、変更行の真ん中に印の真ん中を合わせる。帯の上下にははみ出させない。
+    const center = ((run.top + run.bottom) / 2 / contentHeight) * 100;
+    const height = `max(${CHANGE_MARK_MIN_HEIGHT}px, ${((run.bottom - run.top) / contentHeight) * 100}%)`;
+    mark.style.top = `clamp(0px, calc(${center}% - ${height} / 2), calc(100% - ${height}))`;
+    mark.style.height = height;
+    fragment.append(mark);
+  }
+  const viewport = document.createElement("div");
+  viewport.className = "change-map-viewport";
+  fragment.append(viewport);
+  map.replaceChildren(fragment);
+  updateChangeMapViewport();
+}
+
+/** 帯の上に、差分ビューで今見えている範囲を重ねる。 */
+function updateChangeMapViewport() {
+  const viewport = elements.changeMap.querySelector(".change-map-viewport");
+  if (!viewport) { return; }
+  const view = elements.diffView;
+  viewport.style.top = `${(view.scrollTop / view.scrollHeight) * 100}%`;
+  viewport.style.height = `${(view.clientHeight / view.scrollHeight) * 100}%`;
+}
+
+/** 帯の縦の位置に当たる場所が、差分ビューの真ん中に来るようにスクロールする。 */
+function scrollToChangeMapPosition(clientY) {
+  const view = elements.diffView;
+  const rect = elements.changeMap.getBoundingClientRect();
+  const ratio = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+  view.scrollTop = ratio * view.scrollHeight - view.clientHeight / 2;
+}
+
+/** 帯のクリックとドラッグで移動できるようにし、スクロールと大きさの変化に見えている範囲を追従させる。 */
+function setupChangeMap() {
+  const map = elements.changeMap;
+  map.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) { return; }
+    event.preventDefault();
+    map.setPointerCapture(event.pointerId);
+    scrollToChangeMapPosition(event.clientY);
+  });
+  map.addEventListener("pointermove", (event) => {
+    if (!map.hasPointerCapture(event.pointerId)) { return; }
+    scrollToChangeMapPosition(event.clientY);
+  });
+  const release = (event) => {
+    if (map.hasPointerCapture(event.pointerId)) { map.releasePointerCapture(event.pointerId); }
+  };
+  map.addEventListener("pointerup", release);
+  map.addEventListener("pointercancel", release);
+  elements.diffView.addEventListener("scroll", updateChangeMapViewport, { passive: true });
+  new ResizeObserver(() => updateChangeMapViewport()).observe(elements.diffView);
+}
+
 // ---- 読み込み ----
 
 /** 「ファイル」タブを表示しているときだけ、開いているファイルを URL のハッシュに残す。 */
@@ -1208,6 +1322,7 @@ async function loadFile() {
   const path = state.selectedPath;
   if (!path) {
     elements.diffView.replaceChildren(createMessage(state.files.length ? "左の一覧からファイルを選んでください。" : "この範囲に変更はありません。"));
+    renderChangeMap();
     return;
   }
   try {
@@ -1584,6 +1699,7 @@ async function initPullPage() {
   setupStatusMenu();
   applyLayout();
   setupFileListResizer();
+  setupChangeMap();
   document.getElementById("reload").addEventListener("click", () => {
     loadChanges();
   });
