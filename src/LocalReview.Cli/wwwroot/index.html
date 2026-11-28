@@ -4,11 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LocalReview</title>
-  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/styles/tokens.css">
+  <link rel="stylesheet" href="/styles/base.css">
+  <link rel="stylesheet" href="/styles/app-bar.css">
+  <link rel="stylesheet" href="/styles/notifications.css">
+  <link rel="stylesheet" href="/styles/pull-list.css">
+  <link rel="stylesheet" href="/styles/pull-page.css">
+  <link rel="stylesheet" href="/styles/markdown.css">
+  <link rel="stylesheet" href="/styles/range-bar.css">
+  <link rel="stylesheet" href="/styles/file-list.css">
+  <link rel="stylesheet" href="/styles/diff-view.css">
+  <link rel="stylesheet" href="/styles/syntax.css">
+  <link rel="stylesheet" href="/styles/change-map.css">
   <script src="/vendor/highlight.min.js" defer></script>
   <script src="/vendor/powershell.min.js" defer></script>
   <script src="/vendor/cshtml-razor.min.js" defer></script>
-  <script src="/app.js" defer></script>
+  <script type="module" src="/scripts/main.js"></script>
 </head>
 <body>
   <header class="app-bar">
@@ -74,7 +85,7 @@
           <button type="button" class="view-mode-option" role="radio" data-mode="split" aria-checked="true" title="変更前と変更後を左右に並べる">左右</button>
           <button type="button" class="view-mode-option" role="radio" data-mode="after" aria-checked="false" title="変更後のファイルをそのまま表示する">変更後</button>
         </div>
-        <button type="button" class="fold-toggle" id="fold-toggle" aria-pressed="true" title="変更のない行を省略する（Ctrl+M）">省略</button>
+        <button type="button" class="fold-toggle" id="fold-toggle" aria-pressed="true">省略</button>
         <span class="worktree-name" id="worktree-name"></span>
       </div>
 

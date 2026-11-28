@@ -1,0 +1,58 @@
+/* アプリのバー（全画面共通）と、PR の ID、ブランチの組 */
+
+.app-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.app-title {
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.app-title:hover { color: var(--accent); }
+
+.app-bar-spacer { flex: 1; }
+
+/* Claude の待機状態 */
+
+.agent-state {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.agent-state.is-waiting { color: var(--added-text); }
+
+/* PR の ID とブランチの組（PR 一覧と PR 詳細で共通） */
+
+.pull-id {
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  white-space: nowrap;
+}
+
+.branch-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.branch-name {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  font-family: var(--font-code);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.range-arrow { color: var(--text-muted); }

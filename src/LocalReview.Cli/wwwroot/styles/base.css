@@ -1,0 +1,56 @@
+/* 全画面の土台 */
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  font: var(--font-size-base)/1.5 var(--font-ui);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 枠付きのボタン（ツールバー、終了、アーカイブなど） */
+.range-reset, .reload, .fold-toggle, .server-stop {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+/* 幅の調整（ファイル一覧の右端、差分の左右の境目）のドラッグ中 */
+body.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.pane-resizer, .diff-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pane-resizer:hover, .pane-resizer.is-dragging,
+.diff-resizer:hover, .diff-resizer.is-dragging {
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 4px, transparent 4px);
+}

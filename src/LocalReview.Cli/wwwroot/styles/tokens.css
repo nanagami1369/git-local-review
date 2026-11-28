@@ -1,0 +1,108 @@
+/*
+ * デザインのトークン。色、文字、角丸、影、寸法はここで決め、ほかのファイルは var() で使う。
+ * 値を直接書かないことで、画面ごとの見た目をそろえる。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 色 */
+  --surface: #ffffff;
+  --surface-muted: #f4f6f8;
+  --surface-raised: #ffffff;
+  --text: #1d232b;
+  --text-muted: #5f6b78;
+  --border: #d5dbe2;
+  --accent: #2b62c4;
+  --accent-text: #ffffff;
+  --selected: #e3ecfa;
+  --deleted-line: #fdecec;
+  --deleted-number: #f9d8d8;
+  --added-line: #e8f6ec;
+  --added-number: #cdeed6;
+  --empty-line: #f1f3f5;
+  --deleted-text: #b42323;
+  --added-text: #1a7f37;
+  --notice: #8a5a00;
+  --notice-surface: #fff4d6;
+  --error-surface: #fde2e2;
+  --syntax-keyword: #cf222e;
+  --syntax-function: #8250df;
+  --syntax-type: #953800;
+  --syntax-string: #0a3069;
+  --syntax-constant: #0550ae;
+  --syntax-tag: #116329;
+  --syntax-comment: #6e7781;
+
+  /* 文字 */
+  --font-ui: "Yu Gothic UI", "Segoe UI", "Meiryo", system-ui, sans-serif;
+  --font-code: "Cascadia Mono", "BIZ UDGothic", "Consolas", "MS Gothic", monospace;
+  /** バッジ、件数などの補足。 */
+  --font-size-caption: 11px;
+  /** 補足の説明、メタ情報、コード。 */
+  --font-size-small: 12px;
+  /** 画面の標準。 */
+  --font-size-base: 13px;
+  /** Description の本文。 */
+  --font-size-reading: 14px;
+  /** 小見出し。 */
+  --font-size-subtitle: 16px;
+  /** PR のタイトル、Description の大見出し。 */
+  --font-size-title: 18px;
+
+  /* 角丸 */
+  /** コード、ラベル、メニューの項目など小さなもの。 */
+  --radius-small: 4px;
+  /** ボタン、入力、一覧の枠。 */
+  --radius: 6px;
+  /** 浮かんで出るもの（ポップオーバー、通知）。 */
+  --radius-large: 8px;
+  /** 丸いバッジ。 */
+  --radius-pill: 999px;
+
+  /* 影 */
+  /** ポップオーバー。 */
+  --shadow-popover: 0 8px 24px rgb(0 0 0 / 0.18);
+  /** メニュー、通知。 */
+  --shadow-floating: 0 4px 16px rgb(0 0 0 / 0.2);
+
+  /* 寸法 */
+  /** 差分の表の行番号の列の幅。差分ビューのスクリプトも、左右の幅の計算に使う。 */
+  --line-number-width: 56px;
+  /** ファイル一覧の幅のデフォルト。ドラッグで変えた幅は保存しない。 */
+  --file-list-width: 260px;
+  /** 差分の右端の帯の幅（変更前と変更後で半分ずつ）。VS Code の差分エディターに合わせる。 */
+  --change-map-width: 30px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface: #16191d;
+    --surface-muted: #1d2126;
+    --surface-raised: #23282e;
+    --text: #e2e6ea;
+    --text-muted: #98a2ad;
+    --border: #353c44;
+    --accent: #5b8def;
+    --accent-text: #0d1117;
+    --selected: #24344f;
+    --deleted-line: #3a1f22;
+    --deleted-number: #4b2428;
+    --added-line: #1b3324;
+    --added-number: #20442c;
+    --empty-line: #1b1e22;
+    --deleted-text: #f08a8a;
+    --added-text: #6fcf8a;
+    --notice: #f2c15b;
+    --notice-surface: #3a2f14;
+    --error-surface: #4b2428;
+    --syntax-keyword: #ff7b72;
+    --syntax-function: #d2a8ff;
+    --syntax-type: #ffa657;
+    --syntax-string: #a5d6ff;
+    --syntax-constant: #79c0ff;
+    --syntax-tag: #7ee787;
+    --syntax-comment: #8b949e;
+  }
+}

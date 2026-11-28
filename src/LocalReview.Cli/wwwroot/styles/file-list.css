@@ -1,0 +1,191 @@
+/* ファイル一覧（フォルダーのツリー、件数の要約、ステータスマーカーとメニュー） */
+
+.file-list {
+  position: relative;
+  --status-gutter: 30px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.pane-resizer { right: -4px; }
+
+/* 件数が増えても1行に収め、入りきらない分は省略記号にする（全文はツールチップ）。 */
+.file-list-summary {
+  display: flex;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* 入りきらないときは、レビューの進み具合より先に行数の合計を省略する。 */
+.file-list-totals {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.review-progress {
+  flex: none;
+  color: var(--text);
+}
+
+.review-count + .review-count { margin-left: 10px; }
+.review-count.is-reviewed { color: var(--added-text); }
+.review-count.is-pending { color: var(--notice); }
+.review-count.is-rejected { color: var(--deleted-text); }
+
+.file-list-items {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.file-list-empty {
+  padding: 16px 12px;
+  color: var(--text-muted);
+}
+
+/* ファイルとフォルダーの行。深さに応じて字下げし、右端はステータスマーカーの余白にする。 */
+.file-item, .folder-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px var(--status-gutter) 4px calc(12px + var(--depth, 0) * 16px);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.file-item:hover, .folder-item:hover { background: var(--selected); }
+
+.file-item.is-selected {
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.file-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-item-stats {
+  font-family: var(--font-code);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
+.folder-item { color: var(--text-muted); }
+
+.folder-item-icon {
+  width: 15px;
+  height: 15px;
+  align-self: center;
+  justify-self: center;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.folder-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.folder-item-count { font-size: var(--font-size-caption); }
+.folder-item-count.is-complete { color: var(--added-text); }
+
+/* 変更の種類のバッジと行数（差分のヘッダーでも使う） */
+
+.change-badge {
+  font-family: var(--font-code);
+  font-weight: 700;
+  text-align: center;
+}
+
+.change-badge.is-added { color: var(--added-text); }
+.change-badge.is-deleted { color: var(--deleted-text); }
+.change-badge.is-modified, .change-badge.is-renamed, .change-badge.is-copied, .change-badge.is-type-changed { color: var(--accent); }
+
+.line-additions { color: var(--added-text); }
+.line-deletions { color: var(--deleted-text); }
+
+/* 行のステータスマーカー。ツリーの深さに関係なく、行の右端の余白に重ねる。 */
+
+.file-row { position: relative; }
+
+.status-trigger {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  width: 22px;
+  height: calc(100% - 4px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: transparent;
+  font-size: var(--font-size-small);
+  line-height: 1;
+}
+
+.status-trigger:hover, .status-trigger:focus-visible {
+  border-color: var(--border);
+  background: var(--surface-raised);
+}
+
+.status-trigger:disabled { cursor: default; }
+
+.status-trigger.is-unreviewed, .status-menu-item.is-unreviewed { color: var(--text-muted); }
+.status-trigger.is-reviewed, .status-menu-item.is-reviewed { color: var(--added-text); }
+.status-trigger.is-pending, .status-menu-item.is-pending { color: var(--notice); }
+.status-trigger.is-rejected, .status-menu-item.is-rejected { color: var(--deleted-text); }
+
+/* ステータスのメニュー。ファイル一覧の外（差分側）に出して、ファイルツリーを隠さずに名前まで見せる。 */
+
+.status-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-floating);
+}
+
+.status-menu-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  font-size: var(--font-size-small);
+  text-align: left;
+}
+
+.status-menu-item:hover, .status-menu-item:focus-visible { background: var(--selected); }
+
+.status-menu-item.is-current {
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 currentColor;
+}
+
+.status-menu-mark {
+  width: 1em;
+  text-align: center;
+}

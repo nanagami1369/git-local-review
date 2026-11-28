@@ -1,0 +1,96 @@
+/* PR 一覧 */
+
+.pull-list-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.list-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 12px 24px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+/* 状態のタブ（PR 一覧）と、概要・ファイルのタブ（PR 詳細）で共通 */
+.list-tab, .pull-tab {
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: none;
+  color: var(--text-muted);
+  margin-bottom: -1px;
+}
+
+.list-tab.is-current, .pull-tab.is-current {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.pull-list {
+  max-width: 1100px;
+  padding: 8px 24px 24px;
+}
+
+.pull-list-empty {
+  margin: 32px 0;
+  color: var(--text-muted);
+}
+
+.repository-group { margin-top: 16px; }
+
+.repository-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 6px;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.repository-missing {
+  color: var(--notice);
+  font-weight: normal;
+}
+
+.pull-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.pull-rows > li + li { border-top: 1px solid var(--border); }
+
+.pull-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.pull-row:hover { background: var(--selected); }
+
+.pull-row-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pull-row-updated {
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}

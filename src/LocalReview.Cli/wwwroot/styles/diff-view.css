@@ -1,0 +1,126 @@
+/* 差分ビュー（ファイルのヘッダー、差分の表、省略、左右の幅の調整） */
+
+.diff-pane {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.diff-view {
+  min-width: 0;
+  overflow: auto;
+}
+
+.diff-placeholder, .diff-message {
+  margin: 32px;
+  color: var(--text-muted);
+}
+
+.file-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.file-header-path {
+  font-family: var(--font-code);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.file-header-rename {
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+
+.file-header-stats {
+  margin-left: auto;
+  font-family: var(--font-code);
+  white-space: nowrap;
+}
+
+.diff-notice {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--notice-surface);
+  color: var(--notice);
+}
+
+/* 差分の表。左右の表示は行番号とコードが2組、変更後の表示は1組 */
+
+.diff-table-frame { position: relative; }
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font: var(--font-size-small)/1.6 var(--font-code);
+  tab-size: 4;
+}
+
+.diff-table .line-number-column { width: var(--line-number-width); }
+
+.side-header th {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font: var(--font-size-small)/1.5 var(--font-ui);
+  text-align: left;
+}
+
+.side-header th .merge-base-badge { margin-left: 6px; }
+
+.line-number {
+  padding: 0 8px;
+  color: var(--text-muted);
+  text-align: right;
+  vertical-align: top;
+  user-select: none;
+}
+
+.code-cell {
+  padding: 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.code-cell.is-left { border-right: 1px solid var(--border); }
+
+.line-number.is-deleted { background: var(--deleted-number); }
+.code-cell.is-deleted { background: var(--deleted-line); }
+.line-number.is-added { background: var(--added-number); }
+.code-cell.is-added { background: var(--added-line); }
+.line-number.is-empty, .code-cell.is-empty { background: var(--empty-line); }
+
+/* サーバーが省いた区間（⋯）と、省略した区間 */
+
+.diff-gap td, .diff-fold td {
+  padding: 2px 8px;
+  border-block: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+}
+
+.diff-fold-expand {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+}
+
+/* 変更前と変更後の境目のハンドル。位置は --diff-split（変更前のコードの列の割合）で決まる */
+
+.diff-resizer {
+  z-index: 1;
+  left: calc(var(--line-number-width) + var(--diff-split, 0.5) * (100% - 2 * var(--line-number-width)) - 4px);
+}

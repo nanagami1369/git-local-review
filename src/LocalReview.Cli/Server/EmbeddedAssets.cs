@@ -4,27 +4,34 @@ namespace LocalReview.Cli.Server;
 
 /// <summary>実行ファイルに埋め込んだ UI のファイルを配信する。</summary>
 public static class EmbeddedAssets {
-    /// <summary>配信するファイルと Content-Type。キーは埋め込みリソース名（<c>wwwroot/</c> からのパス）。</summary>
-    private static readonly (string Resource, string Route, string ContentType)[] Assets = [
-        ("wwwroot/index.html", "/", "text/html; charset=utf-8"),
-        ("wwwroot/app.css", "/app.css", "text/css; charset=utf-8"),
-        ("wwwroot/app.js", "/app.js", "text/javascript; charset=utf-8"),
-        ("wwwroot/vendor/highlight.min.js", "/vendor/highlight.min.js", "text/javascript; charset=utf-8"),
-        ("wwwroot/vendor/powershell.min.js", "/vendor/powershell.min.js", "text/javascript; charset=utf-8"),
-        ("wwwroot/vendor/cshtml-razor.min.js", "/vendor/cshtml-razor.min.js", "text/javascript; charset=utf-8"),
-    ];
+    /// <summary>UI のファイルの埋め込みリソース名の接頭辞。リソース名から除いた残りが配信するパスになる。</summary>
+    private const string ResourcePrefix = "wwwroot/";
 
-    /// <summary>UI のファイルの配信エンドポイントを登録する。</summary>
+    /// <summary>画面の HTML の埋め込みリソース名。</summary>
+    private const string PageResource = "wwwroot/index.html";
+
+    /// <summary>配信するファイルの拡張子と Content-Type。ここにない拡張子のファイルは配信しない。</summary>
+    private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.OrdinalIgnoreCase) {
+        [".html"] = "text/html; charset=utf-8",
+        [".css"] = "text/css; charset=utf-8",
+        [".js"] = "text/javascript; charset=utf-8",
+    };
+
+    /// <summary>UI のファイルの配信エンドポイントを登録する。<c>wwwroot</c> に置いたファイルをすべて、同じパスで配信する。</summary>
     /// <param name="app">登録先の WebApplication。</param>
     public static void Map(WebApplication app) {
         var assembly = Assembly.GetExecutingAssembly();
-        foreach (var (resource, route, contentType) in Assets) {
+        foreach (var resource in assembly.GetManifestResourceNames()) {
+            if (!resource.StartsWith(ResourcePrefix, StringComparison.Ordinal)) { continue; }
+            if (!ContentTypes.TryGetValue(Path.GetExtension(resource), out var contentType)) { continue; }
             var content = ReadResource(assembly, resource);
-            app.MapGet(route, () => Results.Bytes(content, contentType));
-            if (route == "/") {
-                // PR 詳細の画面も同じ HTML で、app.js が URL から画面を切り替える。
+            if (resource == PageResource) {
+                // PR 一覧と PR 詳細は同じ HTML で、スクリプトが URL から画面を切り替える。
+                app.MapGet("/", () => Results.Bytes(content, contentType));
                 app.MapGet("/pulls/{id}", () => Results.Bytes(content, contentType));
+                continue;
             }
+            app.MapGet($"/{resource[ResourcePrefix.Length..]}", () => Results.Bytes(content, contentType));
         }
         // アイコンは用意しない。ブラウザがリクエストしたときに 404 をコンソールへ出さないよう空で返す。
         app.MapGet("/favicon.ico", () => Results.NoContent());
