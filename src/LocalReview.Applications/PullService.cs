@@ -82,7 +82,7 @@ public sealed class PullService(
             throw new ReviewException("Base と Head に同じブランチは指定できません。");
         }
         var git = _gitFactory.Open(location.CommonDirectory);
-        var headSha = await ResolveLocalBranchAsync(git, head, cancellationToken)
+        var headSha = await git.ResolveLocalBranchAsync(head, cancellationToken)
             ?? throw new ReviewException($"Head のブランチ「{head}」が見つかりません。Head にはローカルのブランチを指定してください。");
         var baseSha = await EnsureBaseExistsAsync(git, baseBranch, cancellationToken);
         var mergeBase = await git.FindMergeBaseAsync(headSha, baseSha, cancellationToken);
@@ -238,25 +238,6 @@ public sealed class PullService(
             cancellationToken);
     }
 
-    /// <summary>ローカルのブランチをコミットの SHA に解決する。</summary>
-    /// <param name="git">git の操作。</param>
-    /// <param name="branch">ブランチ名。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>コミットの SHA。ブランチがなければ <see langword="null"/>。</returns>
-    public static Task<string?> ResolveLocalBranchAsync(IGitRepository git, string branch, CancellationToken cancellationToken) {
-        return git.ResolveCommitAsync($"refs/heads/{branch}", cancellationToken);
-    }
-
-    /// <summary>Base のブランチをコミットの SHA に解決する。ローカルのブランチ、リモート追跡ブランチの順に探す。</summary>
-    /// <param name="git">git の操作。</param>
-    /// <param name="branch">ブランチ名。</param>
-    /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>コミットの SHA。ブランチがなければ <see langword="null"/>。</returns>
-    public static async Task<string?> ResolveBaseBranchAsync(IGitRepository git, string branch, CancellationToken cancellationToken) {
-        return await git.ResolveCommitAsync($"refs/heads/{branch}", cancellationToken)
-            ?? await git.ResolveCommitAsync($"refs/remotes/{branch}", cancellationToken);
-    }
-
     /// <summary>Base のブランチがあるか検証する。</summary>
     /// <param name="git">git の操作。</param>
     /// <param name="branch">ブランチ名。</param>
@@ -264,7 +245,7 @@ public sealed class PullService(
     /// <returns>Base の先頭のコミット SHA。</returns>
     /// <exception cref="ReviewException">ブランチがないとき。</exception>
     private static async Task<string> EnsureBaseExistsAsync(IGitRepository git, string branch, CancellationToken cancellationToken) {
-        var sha = branch.Length == 0 ? null : await ResolveBaseBranchAsync(git, branch, cancellationToken);
+        var sha = branch.Length == 0 ? null : await git.ResolveBaseBranchAsync(branch, cancellationToken);
         return sha ?? throw new ReviewException($"Base のブランチ「{branch}」が見つかりません。ローカルのブランチか、リモート追跡ブランチ（origin/main など）を指定してください。");
     }
 

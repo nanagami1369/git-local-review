@@ -114,14 +114,12 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
     /// <returns>解決済みの範囲。</returns>
     /// <exception cref="ReviewException">リポジトリやブランチが見つからない、または <paramref name="strict"/> で範囲が不正なとき。</exception>
     private async Task<ResolvedRange> ResolveAsync(PullRequest pull, ReviewSelection selection, bool strict, CancellationToken cancellationToken) {
-        var workTrees = await _locator.ListWorkTreesAsync(pull.CommonDirectory, cancellationToken)
-            ?? throw new ReviewException($"リポジトリが見つかりません（{pull.CommonDirectory}）。移動または削除された可能性があります。");
-        var workTreeRoot = workTrees.SingleOrDefault(tree => string.Equals(tree.Branch, pull.Head, StringComparison.Ordinal))?.Root;
+        var workTreeRoot = await _locator.FindCheckoutAsync(pull.CommonDirectory, pull.Head, cancellationToken);
         var gitDirectory = workTreeRoot ?? pull.CommonDirectory;
         var git = _gitFactory.Open(gitDirectory);
 
-        var headTask = PullService.ResolveLocalBranchAsync(git, pull.Head, cancellationToken);
-        var baseTask = PullService.ResolveBaseBranchAsync(git, pull.Base, cancellationToken);
+        var headTask = git.ResolveLocalBranchAsync(pull.Head, cancellationToken);
+        var baseTask = git.ResolveBaseBranchAsync(pull.Base, cancellationToken);
         var headSha = await headTask ?? throw new ReviewException($"Head のブランチ「{pull.Head}」が見つかりません。");
         var baseSha = await baseTask ?? throw new ReviewException($"Base のブランチ「{pull.Base}」が見つかりません。");
         var (mergeBase, line, isTruncated) = await GetLineAsync(git, pull, headSha, baseSha, cancellationToken);
@@ -141,7 +139,7 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
         var toPosition = FindPosition(to, mergeBaseSha, line, previousHeads);
         if (strict) {
             if (from.Kind == RangePointKind.PreviousHead && fromPosition is null) {
-                throw new ReviewException($"以前の Head {from.Sha![..Math.Min(7, from.Sha!.Length)]} のコミットは取得できません（gc された可能性があります）。");
+                throw new ReviewException($"以前の Head {ShortSha(from.Sha!)} のコミットは取得できません（gc された可能性があります）。");
             }
             if (fromPosition is null || toPosition is null) {
                 throw new ReviewException("選んだコミットが Head のコミット列の上にありません。");
@@ -286,13 +284,20 @@ public sealed class RangeService(IRepositoryLocator locator, IGitRepositoryFacto
     private static async Task<PreviousHead?> InspectPreviousHeadAsync(IGitRepository git, string recordedSha, string headSha, CancellationToken cancellationToken) {
         // reflog から外れて gc されたコミットは取得できない。候補には残し、選べなくする。
         if (await git.ResolveCommitAsync(recordedSha, cancellationToken) is null) {
-            return new PreviousHead(recordedSha, recordedSha[..Math.Min(7, recordedSha.Length)], "", DateTimeOffset.MinValue, false);
+            return new PreviousHead(recordedSha, ShortSha(recordedSha), "", DateTimeOffset.MinValue, false);
         }
         if (await git.IsAncestorAsync(recordedSha, headSha, cancellationToken)) {
             return null;
         }
         var commit = await git.GetCommitAsync(recordedSha, cancellationToken);
         return new PreviousHead(commit.Sha, commit.ShortSha, commit.Subject, DateTimeOffset.MinValue, true);
+    }
+
+    /// <summary>コミット SHA を、表示に使う先頭の 7 文字にする。</summary>
+    /// <param name="sha">コミット SHA。</param>
+    /// <returns>短縮した SHA。</returns>
+    private static string ShortSha(string sha) {
+        return sha[..Math.Min(7, sha.Length)];
     }
 
     /// <summary>
