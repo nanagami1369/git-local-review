@@ -44,11 +44,12 @@ public sealed class ReviewStatusService(PullService pullService, DiffService dif
     /// <summary>PR の今の範囲で1ファイルの差分を取得する。開いたファイルとして記録し、サーバーの再起動後に同じファイルから再開できるようにする。</summary>
     /// <param name="pullId">PR の ID。</param>
     /// <param name="path">ファイルのパス。</param>
+    /// <param name="load">どこまで読み込むか。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>サイドバイサイドの差分。</returns>
-    public async Task<FileView> GetFileAsync(string pullId, string path, CancellationToken cancellationToken) {
+    public async Task<FileView> GetFileAsync(string pullId, string path, FileLoad load, CancellationToken cancellationToken) {
         var pull = await _pullService.GetAsync(pullId, cancellationToken);
-        var file = await _diffService.GetFileAsync(pull, path, cancellationToken);
+        var file = await _diffService.GetFileAsync(pull, path, load, cancellationToken);
         await _store.SaveLastFileAsync(pullId, path, cancellationToken);
         return file;
     }

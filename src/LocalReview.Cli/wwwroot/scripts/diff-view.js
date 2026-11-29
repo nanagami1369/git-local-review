@@ -3,7 +3,7 @@
 import { changeLabelOf, createChangeBadge, renderLineStats } from "./change-labels.js";
 import { createChangeMap } from "./change-map.js";
 import { foldRows } from "./diff-fold.js";
-import { VIEW_MODES, fallbackModeName, initialModeName } from "./diff-view-modes.js";
+import { VIEW_MODES, canShowLoaded, fallbackModeName, initialModeName } from "./diff-view-modes.js";
 import { readPixelToken } from "./format.js";
 import { renderPoint } from "./point-view.js";
 import { makeResizable } from "./resizer.js";
@@ -53,8 +53,12 @@ function modeNameOf(target) {
   return Object.keys(VIEW_MODES).find((name) => VIEW_MODES[name] === target);
 }
 
-/** 差分ビューを作る。 */
-export function createDiffView() {
+/**
+ * 差分ビューを作る。
+ * 今読み込んでいる内容では描けないもの（差分を描くこと、全体が要る表示）を求められたら、onLoadRequest(load, modeName) を呼ぶ。
+ * load は読み込み方（"Diff" か "Whole"）、modeName は読み込んだあとに描く表示の名前（省略可）。
+ */
+export function createDiffView({ onLoadRequest }) {
   const view = document.getElementById("diff-view");
   const changeMap = createChangeMap(view, document.getElementById("change-map"));
   /** 行番号の列の幅（px）。CSS のトークン --line-number-width から読む。 */
@@ -121,7 +125,28 @@ export function createDiffView() {
     return element;
   };
 
-  /** サーバーが省いた区間（ファイルが大きいとき）の区切り。 */
+  /**
+   * 注意の文と、それに応じる操作のボタン。
+   * @param {string} text 注意の文。
+   * @param {string} actionLabel ボタンのラベル。
+   * @param {() => void} action ボタンを押したときの処理。
+   * @returns {HTMLElement} 注意の要素。
+   */
+  const createNotice = (text, actionLabel, action) => {
+    const notice = document.createElement("div");
+    notice.className = "diff-notice";
+    const message = document.createElement("span");
+    message.textContent = text;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "diff-notice-action";
+    button.textContent = actionLabel;
+    button.addEventListener("click", action);
+    notice.append(message, button);
+    return notice;
+  };
+
+  /** 差分だけを読み込んだときの、変更箇所の間の区切り。全体を読み込むと、間の行も表示する。 */
   const createGapRow = () => {
     const tr = document.createElement("tr");
     tr.className = "diff-gap";
@@ -197,15 +222,14 @@ export function createDiffView() {
     const head = document.createElement("div");
     head.className = "file-head";
     head.append(createFileHeader(change));
-    if (file.isPartial) {
-      const notice = document.createElement("p");
-      notice.className = "diff-notice";
-      notice.textContent = "ファイルが大きいため、変更箇所の周辺だけを表示しています。";
-      head.append(notice);
+    if (!file.isWhole && !file.isDeferred && !file.isBinary) {
+      head.append(createNotice("ファイルが大きいため、全体は読み込まずに差分だけを表示しています。", "全体を読み込む", () => onLoadRequest("Whole")));
     }
     fragment.append(head);
     elementOfRow = new Map();
-    if (mode.message) {
+    if (mode.deferredMessage) {
+      fragment.append(createNotice(mode.deferredMessage(file), "表示する", () => onLoadRequest("Diff")));
+    } else if (mode.message) {
       fragment.append(createMessage(mode.message(file)));
     } else if (file.rows.length === 0) {
       fragment.append(createMessage("行の変更はありません。"));
@@ -286,14 +310,20 @@ export function createDiffView() {
     /**
      * ファイルを描く。sides は表のヘッダーに出す [変更前, 変更後] のポイント。
      * keepScroll が true なら今のスクロール位置を保ち、false なら先頭に戻す。
+     * modeName を渡すと、その表示で描けるならその表示にする（読み込み直したあとに、求めた表示で描くため）。
      */
-    render(newFile, newSides, { keepScroll }) {
+
+    render(newFile, newSides, { keepScroll, modeName }) {
       const scrollTop = keepScroll ? view.scrollTop : 0;
-      // 別のファイルを選んだら、そのファイルを開いたときの表示にする。同じファイルの描き直しなら今の表示を保ち、使えなくなったときだけ決め直す。
+      // 別のファイルを選んだら、そのファイルを開いたときの表示にする。同じファイルの描き直しなら今の表示を保ち、描けなくなったときだけ決め直す。
       const isSameFile = file?.change.path === newFile.change.path;
-      if (!isSameFile) {
+      if (newFile.isDeferred) {
+        mode = VIEW_MODES.deferred;
+      } else if (modeName && canShowLoaded(newFile, modeName)) {
+        mode = VIEW_MODES[modeName];
+      } else if (!isSameFile || mode === VIEW_MODES.deferred) {
         mode = VIEW_MODES[initialModeName(newFile)];
-      } else if (!mode.canShow(newFile)) {
+      } else if (!canShowLoaded(newFile, modeNameOf(mode))) {
         mode = VIEW_MODES[fallbackModeName(newFile)];
       }
       file = newFile;
@@ -308,9 +338,17 @@ export function createDiffView() {
       view.replaceChildren(createMessage(text));
       changeMap.render(false);
     },
-    /** 表示を変える。今の表示か、このファイルで使えない表示を選んだときは何もしない。 */
+    /**
+     * 表示を変える。今の表示か、このファイルで使えない表示を選んだときは何もしない。
+     * 今読み込んでいる内容では描けないとき（まだ描いていない、全体が要る）は、読み込みを求める。表示を選ぶことを、読み込む重さを受け入れる合図とみなす。
+     */
     setMode(name) {
-      if (VIEW_MODES[name] === mode || !file || !VIEW_MODES[name].canShow(file)) { return; }
+      const target = VIEW_MODES[name];
+      if (target === mode || !file || !target.canShow(file)) { return; }
+      if (!canShowLoaded(file, name)) {
+        onLoadRequest(target.needsWhole ? "Whole" : "Diff", name);
+        return;
+      }
       redrawKeepingTop(() => { mode = VIEW_MODES[name]; });
     },
     /** 省略の On / Off を変える。省略が効かない表示のときは、覚えておくだけで描き直さない。 */

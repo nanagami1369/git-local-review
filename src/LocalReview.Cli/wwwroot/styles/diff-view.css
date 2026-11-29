@@ -51,11 +51,25 @@
   white-space: nowrap;
 }
 
+/* ファイルについての注意と、それに応じる操作のボタン */
 .diff-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   margin: 0;
   padding: 8px 12px;
   background: var(--notice-surface);
   color: var(--notice);
+}
+
+.diff-notice-action {
+  padding: 2px 10px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 
 /* 差分の表。左右の表示は行番号とコードが2組、変更後の表示は1組 */
