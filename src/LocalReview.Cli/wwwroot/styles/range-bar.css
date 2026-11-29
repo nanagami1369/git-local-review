@@ -168,7 +168,7 @@
 
 .commit-label.is-tag { border-style: dashed; }
 
-/* 表示のセレクター（左右 / 変更後 / プレビュー） */
+/* 表示のセレクター（プレビュー / 左右 / 変更後） */
 
 .view-mode {
   display: inline-flex;

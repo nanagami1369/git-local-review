@@ -1,4 +1,4 @@
-// 差分ビュー。選んだファイルを、表示（左右 / 変更後 / プレビュー）に応じて描く。省略、右端の帯、左右の幅の調整を中に持つ。
+// 差分ビュー。選んだファイルを、表示（プレビュー / 左右 / 変更後）に応じて描く。省略、右端の帯、左右の幅の調整を中に持つ。
 
 import { changeLabelOf, createChangeBadge, renderLineStats } from "./change-labels.js";
 import { createChangeMap } from "./change-map.js";
