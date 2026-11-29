@@ -80,4 +80,4 @@ dotnet test
 
 ## サードパーティのライセンス
 
-UI のシンタックスハイライトに highlight.js（BSD-3-Clause）と highlightjs-cshtml-razor（CC0-1.0）を含めている。ライセンス表示は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にまとめている。
+UI のシンタックスハイライトに highlight.js（BSD-3-Clause）と highlightjs-cshtml-razor（CC0-1.0）を、Markdown の表示に markdown-it（MIT）を含めている。ライセンス表示は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にまとめている。
