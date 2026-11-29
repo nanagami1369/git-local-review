@@ -16,10 +16,10 @@ const MIN_SPLIT = 0.15;
 const MAX_SPLIT = 0.85;
 
 /**
- * ファイルを開いたときに、そのまま描く行数の上限。超えるときは「表示する」を押すまで描かない。表示が drawRowLimit を持てば、そちらを使う。
- * 左右の表で 5,000 行を描くのに 0.5 秒前後、10,000 行で 1.5 秒前後かかったことから、待たされる感じが出ない値にした。
+ * ファイルを開いた直後に、コードを表示する行数の上限。超えるときはコードを表示せず、注意と［表示する］を出す。表示が displayRowLimit を持てば、そちらを使う。
+ * 左右で 5,000 行を表示するのに 0.5 秒前後、10,000 行で 1.5 秒前後かかったことから、待たされる感じが出ない値にした。
  */
-const DRAW_ROW_LIMIT = 5000;
+const DISPLAY_ROW_LIMIT = 5000;
 
 function createMessage(text) {
   const p = document.createElement("p");
@@ -75,10 +75,10 @@ export function createDiffView() {
   let file = null;
   let sides = [];
   /**
-   * 今のファイルを、行数にかかわらず描いてよいか。ファイルを選び直すと false に戻る。
-   * 「表示する」、表示の切り替え、「左右」での省略の切り替えで true にする。押したことを、描く重さを受け入れた合図とみなす。
+   * ファイルを開いた直後か。開いた直後だけ、表示する行数が上限を超えるならコードを表示しない。
+   * ［表示する］、表示の切り替え、「左右」での省略の切り替えのどれかをすると false にし、行数にかかわらず表示する。
    */
-  let isDrawAccepted = false;
+  let isJustOpened = true;
 
   /** 表の行（tr）やプレビューのブロックから、それが表す差分の行を引く。省略の行は、省略した最初の行を表す。 */
   const rowOfElement = new WeakMap();
@@ -194,8 +194,8 @@ export function createDiffView() {
     return isFolding && mode.canFold ? foldRows(rows) : [{ rows }];
   };
 
-  /** 今の表示で描くことになる行数。表は省略を反映した行数、レンダリングする表示は変更後の行数。 */
-  const drawnRowCount = () => {
+  /** 今の表示で表示する行数。表は省略を反映した行数（省略した区間は1行）、レンダリングする表示は変更後の行数。 */
+  const displayRowCount = () => {
     if (mode.message) { return 0; }
     if (mode.createContent) { return file.rows.filter((row) => row.right).length; }
     return tableSegments().reduce((count, segment) => count + (segment.folded ? 1 : segment.rows.length), 0);
@@ -242,11 +242,11 @@ export function createDiffView() {
     head.append(createFileHeader(change));
     fragment.append(head);
     elementOfRow = new Map();
-    const rowCount = drawnRowCount();
-    if (!isDrawAccepted && rowCount > (mode.drawRowLimit ?? DRAW_ROW_LIMIT)) {
-      const text = `このファイルは ${rowCount.toLocaleString("ja-JP")} 行あり、表示に時間がかかる可能性があります。表示する場合は［表示する］を押してください。`;
+    const rowCount = displayRowCount();
+    if (isJustOpened && rowCount > (mode.displayRowLimit ?? DISPLAY_ROW_LIMIT)) {
+      const text = `表示する行が ${rowCount.toLocaleString("ja-JP")} 行あり、表示に時間がかかる可能性があります。表示する場合は［表示する］を押してください。`;
       head.append(createNotice(text, "表示する", () => {
-        isDrawAccepted = true;
+        isJustOpened = false;
         draw();
       }));
       frameObserver.disconnect();
@@ -334,12 +334,12 @@ export function createDiffView() {
      */
     render(newFile, newSides, { keepScroll }) {
       const scrollTop = keepScroll ? view.scrollTop : 0;
-      // 別のファイルを選んだら、そのファイルを開いたときの表示にし、描いてよいかも決め直す。
-      // 同じファイルの描き直しなら今の表示と描いてよいかを保ち、表示が使えなくなったときだけ決め直す。
+      // 別のファイルを選んだら、そのファイルを開いたときの表示にし、開いた直後に戻す。
+      // 同じファイルの描き直し（作業ツリーの変更など）なら、今の表示と開いた直後かを保ち、表示が使えなくなったときだけ決め直す。
       const isSameFile = file?.change.path === newFile.change.path;
       if (!isSameFile) {
         mode = VIEW_MODES[initialModeName(newFile)];
-        isDrawAccepted = false;
+        isJustOpened = true;
       } else if (!mode.canShow(newFile)) {
         mode = VIEW_MODES[fallbackModeName(newFile)];
       }
@@ -357,17 +357,20 @@ export function createDiffView() {
     },
     /**
      * 表示を変える。今の表示か、このファイルで使えない表示を選んだときは何もしない。
-     * 表示を選ぶことを、描く重さを受け入れた合図とみなし、行数にかかわらず描く。
+     * 切り替えたら開いた直後ではなくなるので、行数にかかわらず表示する。
      */
     setMode(name) {
       const target = VIEW_MODES[name];
       if (target === mode || !file || !target.canShow(file)) { return; }
       redrawKeepingTop(() => {
         mode = target;
-        isDrawAccepted = true;
+        isJustOpened = false;
       });
     },
-    /** 省略の On / Off を変える。省略が効かない表示のときは、覚えておくだけで描き直さない。 */
+    /**
+     * 省略の On / Off を変える。省略が効かない表示のときは、覚えておくだけで描き直さない。
+     * 省略が効く表示で切り替えたら開いた直後ではなくなるので、行数にかかわらず表示する。
+     */
     setFolding(value) {
       if (isFolding === value) { return; }
       if (!mode.canFold) {
@@ -376,7 +379,7 @@ export function createDiffView() {
       }
       redrawKeepingTop(() => {
         isFolding = value;
-        isDrawAccepted = true;
+        isJustOpened = false;
       });
     },
   };
