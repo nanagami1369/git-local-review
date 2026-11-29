@@ -26,12 +26,8 @@ public static class SideBySideBuilder {
     /// 連続する削除行と追加行は上から順に対にして同じ行に置き、数が合わない分は反対側を空欄にする。
     /// </summary>
     /// <param name="diff">変換する差分。</param>
-    /// <param name="contextLines">
-    /// 差分を取得したときに指定した前後の行数。最後のハンクの後ろの変更のない行がこの行数ちょうどあれば、ファイルの続きを省略しているとみなし、末尾にも省略位置を置く。
-    /// git はファイルの終わりに届くとこの行数より少なくするため。<see langword="null"/> なら末尾には置かない。
-    /// </param>
     /// <returns>サイドバイサイドの行の一覧。ハンクの前後や間で省略された箇所には <see cref="SideBySideRow.Gap"/> を置く。</returns>
-    public static IReadOnlyList<SideBySideRow> Build(FileDiff diff, int? contextLines = null) {
+    public static IReadOnlyList<SideBySideRow> Build(FileDiff diff) {
         var rows = new List<SideBySideRow>();
         var deleted = new List<DiffLine>();
         var added = new List<DiffLine>();
@@ -64,21 +60,7 @@ public static class SideBySideBuilder {
             }
             FlushChanges(rows, deleted, added);
         }
-        if (contextLines is { } count && diff.Hunks.Count > 0 && CountTrailingContext(diff.Hunks[^1]) >= count) {
-            rows.Add(SideBySideRow.Gap);
-        }
         return rows;
-    }
-
-    /// <summary>ハンクの末尾に続く、変更のない行の数を数える。</summary>
-    /// <param name="hunk">数えるハンク。</param>
-    /// <returns>末尾の変更のない行の数。</returns>
-    private static int CountTrailingContext(DiffHunk hunk) {
-        var count = 0;
-        for (var i = hunk.Lines.Count - 1; i >= 0 && hunk.Lines[i].Kind == DiffLineKind.Context; i--) {
-            count++;
-        }
-        return count;
     }
 
     /// <summary>バッファした削除行と追加行を対にして行一覧へ書き出し、バッファをクリアする。対にした行は、行の中で変わった範囲も求める。</summary>

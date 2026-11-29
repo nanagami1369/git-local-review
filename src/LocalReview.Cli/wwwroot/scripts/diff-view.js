@@ -3,7 +3,7 @@
 import { changeLabelOf, createChangeBadge, renderLineStats } from "./change-labels.js";
 import { createChangeMap } from "./change-map.js";
 import { foldRows } from "./diff-fold.js";
-import { VIEW_MODES, canShowLoaded, fallbackModeName, initialModeName } from "./diff-view-modes.js";
+import { VIEW_MODES, fallbackModeName, initialModeName } from "./diff-view-modes.js";
 import { readPixelToken } from "./format.js";
 import { renderPoint } from "./point-view.js";
 import { makeResizable } from "./resizer.js";
@@ -14,6 +14,12 @@ const DEFAULT_SPLIT = 0.5;
 /** 左右の幅の比率の範囲。片側が読めないほど狭くならないようにする。 */
 const MIN_SPLIT = 0.15;
 const MAX_SPLIT = 0.85;
+
+/**
+ * ファイルを開いたときに、そのまま描く行数の上限。超えるときは「表示する」を押すまで描かない。
+ * 5,000 行で描くのに 0.5 秒前後、10,000 行で 1.5 秒前後かかったことから、待たされる感じが出ない値にした。
+ */
+const DRAW_ROW_LIMIT = 5000;
 
 function createMessage(text) {
   const p = document.createElement("p");
@@ -53,12 +59,8 @@ function modeNameOf(target) {
   return Object.keys(VIEW_MODES).find((name) => VIEW_MODES[name] === target);
 }
 
-/**
- * 差分ビューを作る。
- * 今読み込んでいる内容では描けないもの（差分を描くこと、全体が要る表示）を求められたら、onLoadRequest(load, modeName) を呼ぶ。
- * load は読み込み方（"Diff" か "Whole"）、modeName は読み込んだあとに描く表示の名前（省略可）。
- */
-export function createDiffView({ onLoadRequest }) {
+/** 差分ビューを作る。 */
+export function createDiffView() {
   const view = document.getElementById("diff-view");
   const changeMap = createChangeMap(view, document.getElementById("change-map"));
   /** 行番号の列の幅（px）。CSS のトークン --line-number-width から読む。 */
@@ -72,6 +74,11 @@ export function createDiffView({ onLoadRequest }) {
   /** 表示中のファイル（/file のレスポンス）と、表のヘッダーに出す [変更前, 変更後] のポイント。 */
   let file = null;
   let sides = [];
+  /**
+   * 今のファイルを、行数にかかわらず描いてよいか。ファイルを選び直すと false に戻る。
+   * 「表示する」、表示の切り替え、「左右」での省略の切り替えで true にする。押したことを、描く重さを受け入れた合図とみなす。
+   */
+  let isDrawAccepted = false;
 
   /** 表の行（tr）やプレビューのブロックから、それが表す差分の行を引く。省略の行は、省略した最初の行を表す。 */
   const rowOfElement = new WeakMap();
@@ -146,7 +153,7 @@ export function createDiffView({ onLoadRequest }) {
     return notice;
   };
 
-  /** 差分だけを読み込んだときの、変更箇所の間の区切り。全体を読み込むと、間の行も表示する。 */
+  /** サーバーが省いた区間の区切り。ファイル全体を返すので、ふつうは出ない（前後の行数を超える巨大なファイルだけ）。 */
   const createGapRow = () => {
     const tr = document.createElement("tr");
     tr.className = "diff-gap";
@@ -181,6 +188,19 @@ export function createDiffView({ onLoadRequest }) {
     return tr;
   };
 
+  /** 今の表示で描く行の並び。省略が効く表示で省略が On なら、省略した区間は1行になる。 */
+  const tableSegments = () => {
+    const rows = file.rows.filter(mode.includes);
+    return isFolding && mode.canFold ? foldRows(rows) : [{ rows }];
+  };
+
+  /** 今の表示で描くことになる行数。表は省略を反映した行数、レンダリングする表示は変更後の行数。 */
+  const drawnRowCount = () => {
+    if (mode.message) { return 0; }
+    if (mode.createContent) { return file.rows.filter((row) => row.right).length; }
+    return tableSegments().reduce((count, segment) => count + (segment.folded ? 1 : segment.rows.length), 0);
+  };
+
   const createTable = (highlighted) => {
     const table = document.createElement("table");
     table.className = "diff-table";
@@ -202,9 +222,7 @@ export function createDiffView({ onLoadRequest }) {
     thead.append(headRow);
 
     const tbody = document.createElement("tbody");
-    const rows = file.rows.filter(mode.includes);
-    const segments = isFolding && mode.canFold ? foldRows(rows) : [{ rows }];
-    for (const segment of segments) {
+    for (const segment of tableSegments()) {
       if (segment.folded) {
         tbody.append(createFoldRow(segment.folded, highlighted));
         continue;
@@ -222,13 +240,16 @@ export function createDiffView({ onLoadRequest }) {
     const head = document.createElement("div");
     head.className = "file-head";
     head.append(createFileHeader(change));
-    if (!file.isWhole && !file.isDeferred && !file.isBinary) {
-      head.append(createNotice("ファイルが大きいため、全体は読み込まずに差分だけを表示しています。", "全体を読み込む", () => onLoadRequest("Whole")));
-    }
     fragment.append(head);
     elementOfRow = new Map();
-    if (mode.deferredMessage) {
-      fragment.append(createNotice(mode.deferredMessage(file), "表示する", () => onLoadRequest("Diff")));
+    const rowCount = drawnRowCount();
+    if (!isDrawAccepted && rowCount > DRAW_ROW_LIMIT) {
+      const text = `このファイルは ${rowCount.toLocaleString("ja-JP")} 行あり、描くのに時間がかかるため、まだ表示していません。`;
+      head.append(createNotice(text, "表示する", () => {
+        isDrawAccepted = true;
+        draw();
+      }));
+      frameObserver.disconnect();
     } else if (mode.message) {
       fragment.append(createMessage(mode.message(file)));
     } else if (file.rows.length === 0) {
@@ -310,20 +331,16 @@ export function createDiffView({ onLoadRequest }) {
     /**
      * ファイルを描く。sides は表のヘッダーに出す [変更前, 変更後] のポイント。
      * keepScroll が true なら今のスクロール位置を保ち、false なら先頭に戻す。
-     * modeName を渡すと、その表示で描けるならその表示にする（読み込み直したあとに、求めた表示で描くため）。
      */
-
-    render(newFile, newSides, { keepScroll, modeName }) {
+    render(newFile, newSides, { keepScroll }) {
       const scrollTop = keepScroll ? view.scrollTop : 0;
-      // 別のファイルを選んだら、そのファイルを開いたときの表示にする。同じファイルの描き直しなら今の表示を保ち、描けなくなったときだけ決め直す。
+      // 別のファイルを選んだら、そのファイルを開いたときの表示にし、描いてよいかも決め直す。
+      // 同じファイルの描き直しなら今の表示と描いてよいかを保ち、表示が使えなくなったときだけ決め直す。
       const isSameFile = file?.change.path === newFile.change.path;
-      if (newFile.isDeferred) {
-        mode = VIEW_MODES.deferred;
-      } else if (modeName && canShowLoaded(newFile, modeName)) {
-        mode = VIEW_MODES[modeName];
-      } else if (!isSameFile || mode === VIEW_MODES.deferred) {
+      if (!isSameFile) {
         mode = VIEW_MODES[initialModeName(newFile)];
-      } else if (!canShowLoaded(newFile, modeNameOf(mode))) {
+        isDrawAccepted = false;
+      } else if (!mode.canShow(newFile)) {
         mode = VIEW_MODES[fallbackModeName(newFile)];
       }
       file = newFile;
@@ -340,16 +357,15 @@ export function createDiffView({ onLoadRequest }) {
     },
     /**
      * 表示を変える。今の表示か、このファイルで使えない表示を選んだときは何もしない。
-     * 今読み込んでいる内容では描けないとき（まだ描いていない、全体が要る）は、読み込みを求める。表示を選ぶことを、読み込む重さを受け入れる合図とみなす。
+     * 表示を選ぶことを、描く重さを受け入れた合図とみなし、行数にかかわらず描く。
      */
     setMode(name) {
       const target = VIEW_MODES[name];
       if (target === mode || !file || !target.canShow(file)) { return; }
-      if (!canShowLoaded(file, name)) {
-        onLoadRequest(target.needsWhole ? "Whole" : "Diff", name);
-        return;
-      }
-      redrawKeepingTop(() => { mode = VIEW_MODES[name]; });
+      redrawKeepingTop(() => {
+        mode = target;
+        isDrawAccepted = true;
+      });
     },
     /** 省略の On / Off を変える。省略が効かない表示のときは、覚えておくだけで描き直さない。 */
     setFolding(value) {
@@ -358,7 +374,10 @@ export function createDiffView({ onLoadRequest }) {
         isFolding = value;
         return;
       }
-      redrawKeepingTop(() => { isFolding = value; });
+      redrawKeepingTop(() => {
+        isFolding = value;
+        isDrawAccepted = true;
+      });
     },
   };
 }

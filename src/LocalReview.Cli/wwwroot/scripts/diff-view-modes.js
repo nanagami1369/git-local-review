@@ -7,7 +7,6 @@
 // - showsChangeMap: 右端の変更の位置の帯を出すか
 // - hasSplitResizer: 左右の幅を変えるハンドルを置くか
 // - canShow(file): このファイル（/file のレスポンス）をこの表示で描けるか。描けない表示はセレクターで押せなくする
-// - needsWhole: ファイル全体が要るか。差分だけを読み込んだファイルでこの表示を選ぶと、全体を読み込んでから描く
 // - anchorSelector: 表示を切り替えるときに位置を合わせる要素のセレクター
 // 選択肢にない表示（none）は、どの表示でも描けないファイルに使う。message(file) で、表示できない理由を返す。
 // 表で表示するもの:
@@ -131,19 +130,7 @@ function hasAfter(file) {
 }
 
 /**
- * 今読み込んでいる内容のまま、その表示で描けるか。描けない表示に加えて、全体が要るのに差分だけを読み込んでいるときも描けない。
- * @param {object} file /file のレスポンス。
- * @param {string} name 表示の名前（VIEW_MODES のキー）。
- * @returns {boolean} そのまま描けるなら true。
- */
-export function canShowLoaded(file, name) {
-  const mode = VIEW_MODES[name];
-  return !file.isDeferred && mode.canShow(file) && (!mode.needsWhole || file.isWhole);
-}
-
-/**
- * ファイルを開いたときの表示の名前を返す。拡張子で決めた表示、「左右」、none の順に、今読み込んでいる内容のまま描ける最初のもの。
- * 開いたときに全体を読み込み直すことはしないので、差分だけを読み込んだ Markdown は「左右」で開く。
+ * ファイルを開いたときの表示の名前を返す。拡張子で決めた表示、「左右」、none の順に、そのファイルで使える最初のもの。
  * @param {object} file /file のレスポンス。
  * @returns {string} 表示の名前（VIEW_MODES のキー）。
  */
@@ -154,13 +141,13 @@ export function initialModeName(file) {
 }
 
 /**
- * 候補の表示を順に見て、今読み込んでいる内容のまま描ける最初の表示の名前を返す。候補のあとに「左右」、最後に none を見る。
+ * 候補の表示を順に見て、そのファイルで使える最初の表示の名前を返す。候補のあとに「左右」、最後に none を見る。
  * @param {object} file /file のレスポンス。
  * @param {string[]} candidates 先に見る表示の名前。
  * @returns {string} 表示の名前（VIEW_MODES のキー）。
  */
 export function fallbackModeName(file, candidates = []) {
-  return [...candidates, "split"].find((name) => canShowLoaded(file, name)) ?? "none";
+  return [...candidates, "split"].find((name) => VIEW_MODES[name].canShow(file)) ?? "none";
 }
 
 export const VIEW_MODES = {
@@ -184,7 +171,6 @@ export const VIEW_MODES = {
     showsChangeMap: false,
     hasSplitResizer: false,
     canShow: hasAfter,
-    needsWhole: true,
     anchorSelector: "tbody > tr",
     // 変更後にない行（削除だけの行）は出さない。
     includes: (row) => row.isGap || Boolean(row.right),
@@ -196,7 +182,6 @@ export const VIEW_MODES = {
     showsChangeMap: false,
     hasSplitResizer: false,
     canShow: (file) => hasAfter(file) && isMarkdown(file.change.path),
-    needsWhole: true,
     anchorSelector: ".markdown-document [data-source-start]",
     createContent: createPreview,
   },
@@ -208,14 +193,5 @@ export const VIEW_MODES = {
     canShow: () => true,
     anchorSelector: ".diff-message",
     message: (file) => (file.isBinary ? "バイナリファイルのため、表示しません。" : "このファイルは表示できません。"),
-  },
-  /** 描く行数が多いため、まだ描いていないファイル。描くかどうかは、見る人が「表示する」で決める。 */
-  deferred: {
-    canFold: false,
-    showsChangeMap: false,
-    hasSplitResizer: false,
-    canShow: () => true,
-    anchorSelector: ".diff-message",
-    deferredMessage: (file) => `差分が ${file.lineCount.toLocaleString("ja-JP")} 行あり、描くのに時間がかかるため、まだ表示していません。`,
   },
 };

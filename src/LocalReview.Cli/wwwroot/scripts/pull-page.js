@@ -40,10 +40,6 @@ export async function initPullPage(pullId) {
     selectedPath: null,
     /** 最後に描いたファイルの差分と範囲の表示名の JSON。同じなら描き直さない。 */
     lastFileJson: null,
-    /** 選んでいるファイルを、どこまで読み込むか（"Auto" / "Diff" / "Whole"）。path が選んでいるファイルと違えば "Auto"。 */
-    fileLoad: { path: null, load: "Auto" },
-    /** 読み込み直したあとに描く表示の名前。 */
-    pendingModeName: null,
     /** 最後に読み込んだ変更一覧（changes のレスポンス）の JSON。内容が変わったときだけ一覧を作り直すために使う。 */
     lastChangesJson: null,
     /** 作業ツリーの変更を受けて再取得している最中か。 */
@@ -71,13 +67,7 @@ export async function initPullPage(pullId) {
     onSelect: (path) => selectFile(path),
     onStatusChange: (path, status) => setStatus(path, status),
   });
-  const diffView = createDiffView({
-    onLoadRequest: (load, modeName) => {
-      state.fileLoad = { path: state.selectedPath, load };
-      state.pendingModeName = modeName ?? null;
-      loadFile();
-    },
-  });
+  const diffView = createDiffView();
   const displayControls = createDiffDisplayControls({
     onModeChange: (name) => {
       diffView.setMode(name);
@@ -117,20 +107,15 @@ export async function initPullPage(pullId) {
       return;
     }
     try {
-      // 読み込み方は覚えない。別のファイルを読み込むときは "Auto" に戻す。
-      if (state.fileLoad.path !== path) { state.fileLoad = { path, load: "Auto" }; }
-      const load = state.fileLoad.load;
-      const file = await api(pullApi(`/file?path=${encodeURIComponent(path)}&load=${load}`));
+      const file = await api(pullApi(`/file?path=${encodeURIComponent(path)}`));
       if (path !== state.selectedPath) { return; }
       const sides = sideItems(state.range);
       // 差分が同じでも範囲の表示名が変わればヘッダーを再描画する。
       const json = JSON.stringify([file, sides.map(pointLabel)]);
-      const modeName = state.pendingModeName;
-      state.pendingModeName = null;
-      if (json === state.lastFileJson && !modeName) { return; }
+      if (json === state.lastFileJson) { return; }
       const keepScroll = state.lastFileJson !== null;
       state.lastFileJson = json;
-      diffView.render(file, sides, { keepScroll, modeName });
+      diffView.render(file, sides, { keepScroll });
       renderDisplayControls();
     } catch (error) {
       showError(error);

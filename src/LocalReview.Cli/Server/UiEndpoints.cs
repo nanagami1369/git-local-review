@@ -29,8 +29,8 @@ public static class UiEndpoints {
             service.GetChangesAsync(id, cancellationToken));
         ui.MapPut("/pulls/{id}/status", (string id, StatusRequest request, ReviewStatusService service, CancellationToken cancellationToken) =>
             service.SetStatusAsync(id, request.Path, request.Status, cancellationToken));
-        ui.MapGet("/pulls/{id}/file", (string id, string path, FileLoad? load, ReviewStatusService service, CancellationToken cancellationToken) =>
-            service.GetFileAsync(id, path, load ?? FileLoad.Auto, cancellationToken));
+        ui.MapGet("/pulls/{id}/file", (string id, string path, ReviewStatusService service, CancellationToken cancellationToken) =>
+            service.GetFileAsync(id, path, cancellationToken));
         ui.MapGet("/events", StreamEventsAsync);
         ui.MapPost("/shutdown", ServerEndpoints.Shutdown);
     }

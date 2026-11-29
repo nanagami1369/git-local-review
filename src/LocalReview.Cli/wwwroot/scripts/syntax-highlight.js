@@ -16,8 +16,14 @@ const LANGUAGE_BY_EXTENSION = {
 /** 拡張子がなく、ファイル名で言語が決まるもの。 */
 const LANGUAGE_BY_FILE_NAME = { makefile: "makefile", gnumakefile: "makefile" };
 
-/** これより長いファイルはハイライトしない（highlight.js が時間を使い切らないように）。 */
+/**
+ * 一度にハイライトする文字数の上限（highlight.js が時間を使い切らないように）。49 万文字で 1 秒強かかった。
+ * 差分の片側がこれを超えるときは、変更箇所の周りだけを区切ってハイライトし、合計もこの文字数までにする。
+ */
 const HIGHLIGHT_MAX_LENGTH = 500_000;
+
+/** 区切ってハイライトするときに、変更箇所の前後に含める行数。省略で残す行（前後 3 行）より広くとる。 */
+const HIGHLIGHT_REGION_CONTEXT = 20;
 
 /** ハイライト結果のクラスとして受け付けるもの（hljs-keyword や、スコープの続きの class_ など）。 */
 const SCOPE_CLASS_PATTERN = /^(hljs-[\w-]+|[a-z][a-z0-9]*_+)$/;
@@ -42,6 +48,7 @@ const highlightCache = new WeakMap();
 /**
  * 差分の変更前・変更後それぞれの行をハイライトし、{ old: Map(行番号 → DocumentFragment), new: … } を返す。
  * 行を順につないでからハイライトするので、複数行にまたがるコメントや文字列も色が付く。
+ * 片側が上限を超える大きなファイルは、変更箇所の周りだけを区切ってハイライトする。区切りの外は色なしで、区切りの中でも、区切りの外から続くコメントや文字列は色がずれることがある。
  * 言語が決まらないファイルは null。
  */
 export function highlightView(view) {
@@ -50,13 +57,61 @@ export function highlightView(view) {
   let result = null;
   if (language) {
     result = {};
+    const rows = view.rows.filter((row) => !row.isGap);
+    const regions = changeRegions(rows);
     for (const [side, cellName] of Object.entries(SIDE_CELLS)) {
-      const cells = view.rows.filter((row) => !row.isGap).map((row) => row[cellName]).filter((cell) => cell);
-      result[side] = highlightCells(cells, language);
+      const cells = rows.map((row) => row[cellName]).filter((cell) => cell);
+      const length = cells.reduce((sum, cell) => sum + cell.text.length + 1, 0);
+      result[side] = length <= HIGHLIGHT_MAX_LENGTH
+        ? highlightCells(cells, language)
+        : highlightRegions(rows, cellName, regions, language);
     }
   }
   highlightCache.set(view, result);
   return result;
+}
+
+/**
+ * 変更のある行の前後 HIGHLIGHT_REGION_CONTEXT 行を区切りにし、重なる区切りはつなげる。
+ * @param {object[]} rows 差分の行（省略位置を除いたもの）。
+ * @returns {{ start: number, end: number }[]} 行の位置の範囲（end は含まない）。上から順。
+ */
+function changeRegions(rows) {
+  const regions = [];
+  rows.forEach((row, index) => {
+    const isChanged = row.left?.kind !== "Context" || row.right?.kind !== "Context";
+    if (!isChanged) { return; }
+    const start = Math.max(0, index - HIGHLIGHT_REGION_CONTEXT);
+    const end = Math.min(rows.length, index + HIGHLIGHT_REGION_CONTEXT + 1);
+    const last = regions.at(-1);
+    if (last && start <= last.end) {
+      last.end = Math.max(last.end, end);
+    } else {
+      regions.push({ start, end });
+    }
+  });
+  return regions;
+}
+
+/**
+ * 区切りごとに片側の行をハイライトする。上の区切りから順に、合計が上限の文字数に届くまで続ける。
+ * @param {object[]} rows 差分の行（省略位置を除いたもの）。
+ * @param {string} cellName 片側のセルの名前（"left" か "right"）。
+ * @param {{ start: number, end: number }[]} regions 区切り。
+ * @param {string} language highlight.js の言語名。
+ * @returns {Map<number, DocumentFragment>} 行番号からハイライトした行。
+ */
+function highlightRegions(rows, cellName, regions, language) {
+  const lines = new Map();
+  let budget = HIGHLIGHT_MAX_LENGTH;
+  for (const region of regions) {
+    const cells = rows.slice(region.start, region.end).map((row) => row[cellName]).filter((cell) => cell);
+    const length = cells.reduce((sum, cell) => sum + cell.text.length + 1, 0);
+    if (length > budget) { break; }
+    budget -= length;
+    for (const [number, fragment] of highlightCells(cells, language)) { lines.set(number, fragment); }
+  }
+  return lines;
 }
 
 /**
