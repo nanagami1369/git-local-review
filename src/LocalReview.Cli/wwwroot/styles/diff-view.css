@@ -17,10 +17,14 @@
   color: var(--text-muted);
 }
 
-.file-header {
+/* ファイルの見出しと、ファイルについての注意。スクロールしても上に残す */
+.file-head {
   position: sticky;
   top: 0;
   z-index: 2;
+}
+
+.file-header {
   display: flex;
   align-items: baseline;
   gap: 12px;

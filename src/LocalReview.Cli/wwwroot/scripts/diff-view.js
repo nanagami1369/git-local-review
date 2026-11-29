@@ -193,13 +193,17 @@ export function createDiffView() {
   const draw = () => {
     const change = file.change;
     const fragment = document.createDocumentFragment();
-    fragment.append(createFileHeader(change));
+    // ファイルの見出しと、ファイルについての注意は、スクロールしても上に残す。
+    const head = document.createElement("div");
+    head.className = "file-head";
+    head.append(createFileHeader(change));
     if (file.isPartial) {
       const notice = document.createElement("p");
       notice.className = "diff-notice";
       notice.textContent = "ファイルが大きいため、変更箇所の周辺だけを表示しています。";
-      fragment.append(notice);
+      head.append(notice);
     }
+    fragment.append(head);
     elementOfRow = new Map();
     if (mode.message) {
       fragment.append(createMessage(mode.message(file)));
@@ -226,7 +230,7 @@ export function createDiffView() {
    * 入れ子のブロック（箇条書きとその項目など）は、上端にかかっているいちばん内側のものを返す。
    */
   const topVisibleAnchor = () => {
-    const header = view.querySelector(".file-header");
+    const header = view.querySelector(".file-head");
     const top = view.getBoundingClientRect().top + (header?.offsetHeight ?? 0);
     let found = null;
     // 文書の順に見るので、見つけた要素の子孫はその直後に続く。
