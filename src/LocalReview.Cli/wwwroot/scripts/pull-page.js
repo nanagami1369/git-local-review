@@ -79,7 +79,12 @@ export async function initPullPage(pullId) {
     },
   });
   const renderDisplayControls = () => {
-    displayControls.render({ modeName: diffView.modeName, isFolding: diffView.isFolding, canFold: diffView.canFold });
+    displayControls.render({
+      shownModeName: diffView.shownModeName,
+      canShow: (name) => diffView.canShow(name),
+      isFolding: diffView.isFolding,
+      canFold: diffView.canFold,
+    });
   };
 
   const renderFileList = () => {
@@ -99,6 +104,7 @@ export async function initPullPage(pullId) {
     const path = state.selectedPath;
     if (!path) {
       diffView.showMessage(state.files.length ? "左の一覧からファイルを選んでください。" : "この範囲に変更はありません。");
+      renderDisplayControls();
       return;
     }
     try {
@@ -111,6 +117,7 @@ export async function initPullPage(pullId) {
       const keepScroll = state.lastFileJson !== null;
       state.lastFileJson = json;
       diffView.render(file, sides, { keepScroll });
+      renderDisplayControls();
     } catch (error) {
       showError(error);
     }

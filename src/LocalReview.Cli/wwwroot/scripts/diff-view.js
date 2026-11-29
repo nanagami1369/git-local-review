@@ -44,6 +44,15 @@ function createFileHeader(change) {
   return header;
 }
 
+/**
+ * 表示の名前（VIEW_MODES のキー）を返す。
+ * @param {object} target 表示。
+ * @returns {string} 表示の名前。
+ */
+function modeNameOf(target) {
+  return Object.keys(VIEW_MODES).find((name) => VIEW_MODES[name] === target);
+}
+
 /** 差分ビューを作る。 */
 export function createDiffView() {
   const view = document.getElementById("diff-view");
@@ -262,12 +271,23 @@ export function createDiffView() {
   };
 
   return {
-    /** 今の表示の名前（VIEW_MODES のキー）。 */
-    get modeName() { return Object.keys(VIEW_MODES).find((name) => VIEW_MODES[name] === mode); },
+    /** 選んでいる表示の名前（VIEW_MODES のキー）。 */
+    get modeName() { return modeNameOf(mode); },
+    /** 今描いている表示の名前。選んでいる表示がこのファイルを描けなければ、代わりの表示の名前になる。 */
+    get shownModeName() { return modeNameOf(shown); },
     /** 変更のない行を省略するか。 */
     get isFolding() { return isFolding; },
-    /** 今の表示で省略が効くか。 */
-    get canFold() { return mode.canFold; },
+    /** 今描いている表示で省略が効くか。 */
+    get canFold() { return shown.canFold; },
+    /**
+     * 表示中のファイルを、その表示で描けるか。ファイルを表示していなければ、どの表示も描けるとみなす。
+     * @param {string} name 表示の名前（VIEW_MODES のキー）。
+     * @returns {boolean} 描けるなら true。
+     */
+    canShow(name) {
+      const target = VIEW_MODES[name];
+      return !file || (target.resolve?.(file) ?? target) === target;
+    },
 
     /**
      * ファイルを描く。sides は表のヘッダーに出す [変更前, 変更後] のポイント。
@@ -283,17 +303,21 @@ export function createDiffView() {
     /** ファイルの代わりに説明を出す。 */
     showMessage(text) {
       file = null;
+      shown = mode;
       view.replaceChildren(createMessage(text));
       changeMap.render(false);
     },
-    /** 表示を変える。 */
+    /**
+     * 表示を変える。今描いている表示を選んだときは何もしない。
+     * 選んでいる表示が描けずに代わりの表示で描いているとき、代わりの表示を選んでも、選んでいる表示は変えない。
+     */
     setMode(name) {
-      if (VIEW_MODES[name] === mode) { return; }
+      if (VIEW_MODES[name] === shown) { return; }
       redrawKeepingTop(() => { mode = VIEW_MODES[name]; });
     },
     /** 省略の On / Off を変える。今の表示で省略が効かなければ何もしない。 */
     setFolding(value) {
-      if (!mode.canFold || isFolding === value) { return; }
+      if (!shown.canFold || isFolding === value) { return; }
       redrawKeepingTop(() => { isFolding = value; });
     },
   };

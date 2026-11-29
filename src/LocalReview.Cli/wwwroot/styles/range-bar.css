@@ -191,6 +191,12 @@
   font-weight: 600;
 }
 
+/* 今のファイルを描けない表示 */
+.view-mode-option:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
 /* 省略のボタン */
 
 .fold-toggle[aria-pressed="true"] {
