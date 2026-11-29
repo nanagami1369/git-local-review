@@ -244,7 +244,7 @@ export function createDiffView() {
     elementOfRow = new Map();
     const rowCount = drawnRowCount();
     if (!isDrawAccepted && rowCount > (mode.drawRowLimit ?? DRAW_ROW_LIMIT)) {
-      const text = `このファイルは ${rowCount.toLocaleString("ja-JP")} 行あり、描くのに時間がかかるため、まだ表示していません。`;
+      const text = `このファイルは ${rowCount.toLocaleString("ja-JP")} 行あり、表示に時間がかかる可能性があります。表示する場合は［表示する］を押してください。`;
       head.append(createNotice(text, "表示する", () => {
         isDrawAccepted = true;
         draw();
