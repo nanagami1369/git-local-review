@@ -6,9 +6,9 @@
 // - canFold: 変更のない行の省略が効くか
 // - showsChangeMap: 右端の変更の位置の帯を出すか
 // - hasSplitResizer: 左右の幅を変えるハンドルを置くか
-// - unavailableMessage(file): このファイル（/file のレスポンス）を表示できないときの説明。表示できるなら null
+// - canShow(file): このファイル（/file のレスポンス）をこの表示で描けるか。描けない表示はセレクターで押せなくする
 // - anchorSelector: 表示を切り替えるときに位置を合わせる要素のセレクター
-// - resolve(file): （省略可）このファイルを描く表示。描けないファイルは代わりの表示を返す
+// 選択肢にない表示（none）は、どの表示でも描けないファイルに使う。message(file) で、表示できない理由を返す。
 // 表で表示するもの:
 // - includes(row): その行を表示するか
 // - createRow(row, highlighted): 行（tr）を作る。highlighted は highlightView の戻り値（ハイライトしないファイルは null）
@@ -22,8 +22,14 @@ import { renderPoint } from "./point-view.js";
 /** プレビューできる（Markdown の）ファイルの拡張子。 */
 const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
 
-/** 削除されたファイルの、変更後がないことの説明。 */
-const DELETED_MESSAGE = "このファイルは削除されたため、変更後の内容はありません。";
+/**
+ * 拡張子ごとの、ファイルを開いたときの表示。ここにない拡張子は「左右」で開く。
+ * 開いたときの表示がそのファイルで使えなければ「左右」、それも使えなければ none にする。
+ */
+const INITIAL_MODE_BY_EXTENSION = new Map([
+  [".md", "preview"],
+  [".markdown", "preview"],
+]);
 
 /** 行の左右の内容に応じた背景のクラス。 */
 function cellCss(cell) {
@@ -104,10 +110,44 @@ function createPreview(file, sides, record) {
   return container;
 }
 
-/** ファイルのパスが Markdown の拡張子か。 */
+/**
+ * ファイルのパスが Markdown の拡張子か。
+ * @param {string} path ファイルのパス。
+ * @returns {boolean} Markdown なら true。
+ */
 function isMarkdown(path) {
   const lower = path.toLowerCase();
   return MARKDOWN_EXTENSIONS.some((extension) => lower.endsWith(extension));
+}
+
+/**
+ * 変更後のファイル全体があるか。削除されたファイルと、大きくて変更箇所の周辺だけを読み込んだファイルにはない。
+ * @param {object} file /file のレスポンス。
+ * @returns {boolean} 変更後のファイル全体があれば true。
+ */
+function hasWholeAfter(file) {
+  return !file.isBinary && file.change.kind !== "Deleted" && !file.isPartial;
+}
+
+/**
+ * ファイルを開いたときの表示の名前を返す。拡張子で決めた表示、「左右」、none の順に、そのファイルで使える最初のもの。
+ * @param {object} file /file のレスポンス。
+ * @returns {string} 表示の名前（VIEW_MODES のキー）。
+ */
+export function initialModeName(file) {
+  const lower = file.change.path.toLowerCase();
+  const byExtension = [...INITIAL_MODE_BY_EXTENSION].find(([extension]) => lower.endsWith(extension))?.[1];
+  return fallbackModeName(file, byExtension ? [byExtension] : []);
+}
+
+/**
+ * 候補の表示を順に見て、そのファイルで使える最初の表示の名前を返す。候補のあとに「左右」、最後に none を見る。
+ * @param {object} file /file のレスポンス。
+ * @param {string[]} candidates 先に見る表示の名前。
+ * @returns {string} 表示の名前（VIEW_MODES のキー）。
+ */
+export function fallbackModeName(file, candidates = []) {
+  return [...candidates, "split"].find((name) => VIEW_MODES[name].canShow(file)) ?? "none";
 }
 
 export const VIEW_MODES = {
@@ -118,38 +158,40 @@ export const VIEW_MODES = {
     canFold: true,
     showsChangeMap: true,
     hasSplitResizer: true,
-    unavailableMessage: () => null,
+    canShow: (file) => !file.isBinary,
     anchorSelector: "tbody > tr",
     includes: () => true,
     createRow: createSplitRow,
   },
-  /** 変更後のファイルそのもの。差分の情報は出さない。 */
+  /** 変更後のファイルそのもの。差分の情報は出さない。変更後のファイル全体がないファイルでは使えない。 */
   after: {
     columns: ["line-number-column", "code-column"],
     headerItems: (items) => items.slice(1),
     canFold: false,
     showsChangeMap: false,
     hasSplitResizer: false,
-    unavailableMessage: (file) => (file.change.kind === "Deleted" ? DELETED_MESSAGE : null),
+    canShow: hasWholeAfter,
     anchorSelector: "tbody > tr",
     // 変更後にない行（削除だけの行）は出さない。
     includes: (row) => row.isGap || Boolean(row.right),
     createRow: createAfterRow,
   },
-  /**
-   * 変更後のファイルをレンダリングしたもの。今は Markdown だけ。差分の情報は出さない。
-   * レンダリングできないファイル（Markdown 以外、削除されたもの、大きくて一部しか読み込んでいないもの）は「変更後」で描く。
-   */
+  /** 変更後のファイルをレンダリングしたもの。今は Markdown だけ。差分の情報は出さない。変更後のファイル全体がないファイルでは使えない。 */
   preview: {
     canFold: false,
     showsChangeMap: false,
     hasSplitResizer: false,
-    unavailableMessage: () => null,
+    canShow: (file) => hasWholeAfter(file) && isMarkdown(file.change.path),
     anchorSelector: ".markdown-document [data-source-start]",
-    resolve: (file) => {
-      const canRender = isMarkdown(file.change.path) && file.change.kind !== "Deleted" && !file.isPartial;
-      return canRender ? VIEW_MODES.preview : VIEW_MODES.after;
-    },
     createContent: createPreview,
+  },
+  /** どの表示でも描けないファイル。セレクターの選択肢にはなく、理由だけを出す。 */
+  none: {
+    canFold: false,
+    showsChangeMap: false,
+    hasSplitResizer: false,
+    canShow: () => true,
+    anchorSelector: ".diff-message",
+    message: (file) => (file.isBinary ? "バイナリファイルのため、表示しません。" : "このファイルは表示できません。"),
   },
 };

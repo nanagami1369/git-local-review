@@ -3,7 +3,7 @@
 import { changeLabelOf, createChangeBadge, renderLineStats } from "./change-labels.js";
 import { createChangeMap } from "./change-map.js";
 import { foldRows } from "./diff-fold.js";
-import { VIEW_MODES } from "./diff-view-modes.js";
+import { VIEW_MODES, fallbackModeName, initialModeName } from "./diff-view-modes.js";
 import { readPixelToken } from "./format.js";
 import { renderPoint } from "./point-view.js";
 import { makeResizable } from "./resizer.js";
@@ -60,10 +60,9 @@ export function createDiffView() {
   /** 行番号の列の幅（px）。CSS のトークン --line-number-width から読む。 */
   const lineNumberWidth = readPixelToken("--line-number-width");
 
-  /** 選んでいる表示。 */
-  let mode = VIEW_MODES.split;
-  /** 今描いている表示。選んでいる表示がこのファイルを描けなければ、代わりの表示（resolve の戻り値）になる。 */
-  let shown = mode;
+  /** 今の表示。ファイルを選び直すたびに、そのファイルを開いたときの表示に戻る。ファイルがないときは none。 */
+  let mode = VIEW_MODES.none;
+  /** 変更のない行を省略するか。「左右」のときのオプションで、ほかの表示のときに切り替えても覚えておく。 */
   let isFolding = true;
   let split = DEFAULT_SPLIT;
   /** 表示中のファイル（/file のレスポンス）と、表のヘッダーに出す [変更前, 変更後] のポイント。 */
@@ -91,7 +90,7 @@ export function createDiffView() {
    */
   const frameObserver = new ResizeObserver(() => {
     applySplit();
-    changeMap.render(shown.showsChangeMap);
+    changeMap.render(mode.showsChangeMap);
   });
 
   /** 変更前と変更後の境目に置くハンドル。位置は CSS の --diff-split で決まる。 */
@@ -127,20 +126,20 @@ export function createDiffView() {
     const tr = document.createElement("tr");
     tr.className = "diff-gap";
     const td = document.createElement("td");
-    td.colSpan = shown.columns.length;
+    td.colSpan = mode.columns.length;
     td.textContent = "⋯";
     tr.append(td);
     return tr;
   };
 
-  const createRow = (row, highlighted) => record(row.isGap ? createGapRow() : shown.createRow(row, highlighted), row);
+  const createRow = (row, highlighted) => record(row.isGap ? createGapRow() : mode.createRow(row, highlighted), row);
 
   /** 省略した区間の行。ボタンでその区間だけ広げる。 */
   const createFoldRow = (folded, highlighted) => {
     const tr = document.createElement("tr");
     tr.className = "diff-fold";
     const td = document.createElement("td");
-    td.colSpan = shown.columns.length;
+    td.colSpan = mode.columns.length;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "diff-fold-expand";
@@ -161,7 +160,7 @@ export function createDiffView() {
     const table = document.createElement("table");
     table.className = "diff-table";
     const colgroup = document.createElement("colgroup");
-    for (const css of shown.columns) {
+    for (const css of mode.columns) {
       const col = document.createElement("col");
       col.className = css;
       colgroup.append(col);
@@ -169,7 +168,7 @@ export function createDiffView() {
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
     headRow.className = "side-header";
-    for (const item of shown.headerItems(sides)) {
+    for (const item of mode.headerItems(sides)) {
       const th = document.createElement("th");
       th.colSpan = 2;
       renderPoint(th, item);
@@ -178,8 +177,8 @@ export function createDiffView() {
     thead.append(headRow);
 
     const tbody = document.createElement("tbody");
-    const rows = file.rows.filter(shown.includes);
-    const segments = isFolding && shown.canFold ? foldRows(rows) : [{ rows }];
+    const rows = file.rows.filter(mode.includes);
+    const segments = isFolding && mode.canFold ? foldRows(rows) : [{ rows }];
     for (const segment of segments) {
       if (segment.folded) {
         tbody.append(createFoldRow(segment.folded, highlighted));
@@ -192,7 +191,6 @@ export function createDiffView() {
   };
 
   const draw = () => {
-    shown = mode.resolve?.(file) ?? mode;
     const change = file.change;
     const fragment = document.createDocumentFragment();
     fragment.append(createFileHeader(change));
@@ -203,27 +201,24 @@ export function createDiffView() {
       fragment.append(notice);
     }
     elementOfRow = new Map();
-    const unavailable = shown.unavailableMessage(file);
-    if (file.isBinary) {
-      fragment.append(createMessage("バイナリファイルのため、差分は表示しません。"));
+    if (mode.message) {
+      fragment.append(createMessage(mode.message(file)));
     } else if (file.rows.length === 0) {
       fragment.append(createMessage("行の変更はありません。"));
-    } else if (unavailable) {
-      fragment.append(createMessage(unavailable));
-    } else if (shown.createContent) {
+    } else if (mode.createContent) {
       frameObserver.disconnect();
-      fragment.append(shown.createContent(file, sides, record));
+      fragment.append(mode.createContent(file, sides, record));
     } else {
       const frame = document.createElement("div");
       frame.className = "diff-table-frame";
       frame.append(createTable(highlightView(file)));
-      if (shown.hasSplitResizer) { frame.append(createSplitResizer()); }
+      if (mode.hasSplitResizer) { frame.append(createSplitResizer()); }
       frameObserver.disconnect();
       frameObserver.observe(frame);
       fragment.append(frame);
     }
     view.replaceChildren(fragment);
-    changeMap.render(shown.showsChangeMap);
+    changeMap.render(mode.showsChangeMap);
   };
 
   /**
@@ -235,7 +230,7 @@ export function createDiffView() {
     const top = view.getBoundingClientRect().top + (header?.offsetHeight ?? 0);
     let found = null;
     // 文書の順に見るので、見つけた要素の子孫はその直後に続く。
-    for (const element of view.querySelectorAll(shown.anchorSelector)) {
+    for (const element of view.querySelectorAll(mode.anchorSelector)) {
       if (element.getBoundingClientRect().bottom <= top) { continue; }
       if (found && !found.contains(element)) { break; }
       if (rowOfElement.has(element)) { found = element; }
@@ -271,22 +266,17 @@ export function createDiffView() {
   };
 
   return {
-    /** 選んでいる表示の名前（VIEW_MODES のキー）。 */
+    /** 今の表示の名前（VIEW_MODES のキー）。どの表示でも描けないときと、ファイルがないときは none。 */
     get modeName() { return modeNameOf(mode); },
-    /** 今描いている表示の名前。選んでいる表示がこのファイルを描けなければ、代わりの表示の名前になる。 */
-    get shownModeName() { return modeNameOf(shown); },
     /** 変更のない行を省略するか。 */
     get isFolding() { return isFolding; },
-    /** 今描いている表示で省略が効くか。 */
-    get canFold() { return shown.canFold; },
     /**
-     * 表示中のファイルを、その表示で描けるか。ファイルを表示していなければ、どの表示も描けるとみなす。
+     * 表示中のファイルを、その表示で描けるか。ファイルを表示していなければ、どの表示も選べない。
      * @param {string} name 表示の名前（VIEW_MODES のキー）。
      * @returns {boolean} 描けるなら true。
      */
     canShow(name) {
-      const target = VIEW_MODES[name];
-      return !file || (target.resolve?.(file) ?? target) === target;
+      return Boolean(file) && VIEW_MODES[name].canShow(file);
     },
 
     /**
@@ -295,6 +285,13 @@ export function createDiffView() {
      */
     render(newFile, newSides, { keepScroll }) {
       const scrollTop = keepScroll ? view.scrollTop : 0;
+      // 別のファイルを選んだら、そのファイルを開いたときの表示にする。同じファイルの描き直しなら今の表示を保ち、使えなくなったときだけ決め直す。
+      const isSameFile = file?.change.path === newFile.change.path;
+      if (!isSameFile) {
+        mode = VIEW_MODES[initialModeName(newFile)];
+      } else if (!mode.canShow(newFile)) {
+        mode = VIEW_MODES[fallbackModeName(newFile)];
+      }
       file = newFile;
       sides = newSides;
       draw();
@@ -303,21 +300,22 @@ export function createDiffView() {
     /** ファイルの代わりに説明を出す。 */
     showMessage(text) {
       file = null;
-      shown = mode;
+      mode = VIEW_MODES.none;
       view.replaceChildren(createMessage(text));
       changeMap.render(false);
     },
-    /**
-     * 表示を変える。今描いている表示を選んだときは何もしない。
-     * 選んでいる表示が描けずに代わりの表示で描いているとき、代わりの表示を選んでも、選んでいる表示は変えない。
-     */
+    /** 表示を変える。今の表示か、このファイルで使えない表示を選んだときは何もしない。 */
     setMode(name) {
-      if (VIEW_MODES[name] === shown) { return; }
+      if (VIEW_MODES[name] === mode || !file || !VIEW_MODES[name].canShow(file)) { return; }
       redrawKeepingTop(() => { mode = VIEW_MODES[name]; });
     },
-    /** 省略の On / Off を変える。今の表示で省略が効かなければ何もしない。 */
+    /** 省略の On / Off を変える。省略が効かない表示のときは、覚えておくだけで描き直さない。 */
     setFolding(value) {
-      if (!shown.canFold || isFolding === value) { return; }
+      if (isFolding === value) { return; }
+      if (!mode.canFold) {
+        isFolding = value;
+        return;
+      }
       redrawKeepingTop(() => { isFolding = value; });
     },
   };

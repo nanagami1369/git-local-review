@@ -2,8 +2,6 @@
 
 import { registerShortcut } from "./shortcuts.js";
 
-/** 今のファイルを描けない表示のツールチップ。対応する形式は増えるので、形式の名前は出さない。 */
-const UNAVAILABLE_TITLE = "このファイルはプレビューできません";
 
 /**
  * 表示のセレクターと省略のボタンを作る。表示が選ばれたら onModeChange(name)、省略が押されたら（Ctrl+M でも）onFoldToggle() を呼ぶ。
@@ -18,22 +16,22 @@ export function createDiffDisplayControls({ onModeChange, onFoldToggle }) {
   }
   foldToggle.addEventListener("click", onFoldToggle);
   const foldShortcut = registerShortcut({ key: "m", ctrl: true, run: onFoldToggle });
-  foldToggle.title = `変更のない行を省略する（${foldShortcut}）`;
+  foldToggle.title = `「左右」で、変更のない行を省略する（${foldShortcut}）`;
 
   return {
     /**
-     * 描いている表示、表示を描けるか、省略の On / Off、省略が効くかを反映する。
-     * 選ばれて見えるのは描いている表示。今のファイルを描けない表示は押せなくする。省略が効かない表示では、省略のボタンを押せなくする。
+     * 今の表示、表示を使えるか、省略の On / Off を反映する。
+     * 今の表示が選択肢にないとき（none）は、どれも選ばれていない見た目にする。今のファイルで使えない表示は押せなくする。
+     * 省略は「左右」のときのオプションなので、ほかの表示のときも押せる。
      */
-    render({ shownModeName, canShow, isFolding, canFold }) {
+    render({ modeName, canShow, isFolding }) {
       for (const option of options) {
         const available = canShow(option.dataset.mode);
-        option.setAttribute("aria-checked", String(option.dataset.mode === shownModeName));
+        option.setAttribute("aria-checked", String(option.dataset.mode === modeName));
         option.disabled = !available;
-        option.title = available ? option.dataset.availableTitle : UNAVAILABLE_TITLE;
+        option.title = available ? option.dataset.availableTitle : `このファイルは「${option.textContent}」で表示できません`;
       }
       foldToggle.setAttribute("aria-pressed", String(isFolding));
-      foldToggle.disabled = !canFold;
     },
   };
 }

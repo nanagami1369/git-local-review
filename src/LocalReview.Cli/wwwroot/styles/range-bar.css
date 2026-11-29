@@ -203,10 +203,3 @@
   border-color: var(--accent);
   background: var(--selected);
 }
-
-.fold-toggle:disabled {
-  border-color: var(--border);
-  background: var(--surface-raised);
-  color: var(--text-muted);
-  cursor: default;
-}

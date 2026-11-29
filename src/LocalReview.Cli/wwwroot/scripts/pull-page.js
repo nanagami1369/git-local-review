@@ -80,10 +80,9 @@ export async function initPullPage(pullId) {
   });
   const renderDisplayControls = () => {
     displayControls.render({
-      shownModeName: diffView.shownModeName,
+      modeName: diffView.modeName,
       canShow: (name) => diffView.canShow(name),
       isFolding: diffView.isFolding,
-      canFold: diffView.canFold,
     });
   };
 
