@@ -355,6 +355,22 @@ export function createDiffView() {
       draw();
       view.scrollTop = scrollTop;
     },
+    /**
+     * 表示中のファイルで選んでいる場所。選んだ行があれば、その側（変更前なら元のパス）と行を返す。
+     * コードを選んでいなければ lines は空。ファイルを表示していなければ null。
+     * @returns {{ path: string, isBefore: boolean, lines: { number: number, text: string }[] } | null} 選んでいる場所。
+     */
+    selectedLocation() {
+      if (!file || (needsConfirmation && !isConfirmed)) {
+        return file ? { path: file.change.path, isBefore: false, lines: [] } : null;
+      }
+      const selection = window.getSelection();
+      const range = selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+      const selected = range && range.intersectsNode(view) ? mode.selectedRows?.(range, { file, view, rowOf: rowOfElement }) : null;
+      const isBefore = selected?.side === "old";
+      const lines = (selected?.rows ?? []).map((row) => (isBefore ? row.left : row.right)).filter(Boolean);
+      return { path: isBefore ? (file.change.oldPath ?? file.change.path) : file.change.path, isBefore, lines };
+    },
     /** ファイルの代わりに説明を出す。 */
     showMessage(text) {
       file = null;

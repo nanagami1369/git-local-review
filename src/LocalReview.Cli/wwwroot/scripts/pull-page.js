@@ -8,6 +8,7 @@ import { createDiffDisplayControls } from "./diff-display-controls.js";
 import { createDiffView } from "./diff-view.js";
 import { createFileList } from "./file-list.js";
 import { filesInTreeOrder } from "./file-tree-model.js";
+import { registerLocationCopy } from "./location-copy.js";
 import { readPixelToken } from "./format.js";
 import { renderMarkdownDocument } from "./markdown-document.js";
 import { showError } from "./notifications.js";
@@ -78,6 +79,7 @@ export async function initPullPage(pullId) {
       renderDisplayControls();
     },
   });
+  registerLocationCopy(() => diffView.selectedLocation());
   const renderDisplayControls = () => {
     displayControls.render({
       modeName: diffView.modeName,

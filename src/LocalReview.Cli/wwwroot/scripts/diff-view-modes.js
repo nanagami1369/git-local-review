@@ -8,6 +8,8 @@
 // - hasSplitResizer: 左右の幅を変えるハンドルを置くか
 // - canShow(file): このファイル（/file のレスポンス）をこの表示で描けるか。描けない表示はセレクターで押せなくする
 // - anchorSelector: 表示を切り替えるときに位置を合わせる要素のセレクター
+// - selectedRows(range, context): 選択の範囲が含む差分の行と、どちらの側（old / new）の行か。選択がコードにかかっていなければ null。
+//   context は { file, view, rowOf }（rowOf は表の行の要素から差分の行を引く）
 // - displayRowLimit: （省略可）ファイルを開いたときの表示がこの表示のとき、確認なしに表示する行数の上限。省略すると差分ビューの既定（5,000 行）
 // 選択肢にない表示（none）は、どの表示でも描けないファイルに使う。message(file) で、表示できない理由を返す。
 // 表で表示するもの:
@@ -19,6 +21,7 @@
 import { markInlineChanges } from "./inline-changes.js";
 import { renderMarkdownDocument } from "./markdown-document.js";
 import { renderPoint } from "./point-view.js";
+import { hasSelectedText, innermostSelected } from "./selection-text.js";
 
 /** プレビューできる（Markdown の）ファイルの拡張子。 */
 const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
@@ -112,6 +115,43 @@ function createPreview(file, sides, record) {
 }
 
 /**
+ * 表で選んだ行。選択した文字を含むコードのセルの、最初から最後までの行を返す。省略した区間をまたいでいれば、省略した行も含む。
+ * 側は、選択した文字を含む最初のセルの側（左なら変更前）にする。
+ * @param {Range} range 選択の範囲。
+ * @param {{ file: object, view: Element, rowOf: WeakMap<Element, object> }} context 表示中のファイル、差分ビュー、表の行から差分の行を引く表。
+ * @returns {{ side: string, rows: object[] } | null} 選んだ行と側。コードを選んでいなければ null。
+ */
+function selectedTableRows(range, { file, view, rowOf }) {
+  const cells = [...view.querySelectorAll(".diff-table tbody .code-cell")].filter((cell) => hasSelectedText(range, cell));
+  if (cells.length === 0) { return null; }
+  const first = file.rows.indexOf(rowOf.get(cells[0].closest("tr")));
+  const last = file.rows.indexOf(rowOf.get(cells.at(-1).closest("tr")));
+  if (first === -1 || last === -1) { return null; }
+  return { side: cells[0].classList.contains("is-left") ? "old" : "new", rows: file.rows.slice(first, last + 1) };
+}
+
+/**
+ * プレビューで選んだ行。選択した文字を含むいちばん内側のブロックが、元の Markdown で占める行（両端の空行を除く）を返す。側は変更後。
+ * @param {Range} range 選択の範囲。
+ * @param {{ file: object, view: Element }} context 表示中のファイルと差分ビュー。
+ * @returns {{ side: string, rows: object[] } | null} 選んだ行と側。ブロックを選んでいなければ null。
+ */
+function selectedPreviewRows(range, { file, view }) {
+  const blocks = innermostSelected(range, view.querySelectorAll(".markdown-document [data-source-start]"));
+  if (blocks.length === 0) { return null; }
+  const start = Math.min(...blocks.map((block) => Number(block.dataset.sourceStart)));
+  const end = Math.max(...blocks.map((block) => Number(block.dataset.sourceEnd)));
+  // プレビューの元の文字と同じ行の並び（createPreview と同じ）。
+  const rows = file.rows.filter((row) => !row.isGap && row.right);
+  // ブロックが占める行には、後ろの空行が入ることがある（箇条書きの項目など）。両端の空行は選んだ場所に含めない。
+  let first = start;
+  let last = end;
+  while (first < last && rows[first].right.text.trim() === "") { first++; }
+  while (last > first && rows[last - 1].right.text.trim() === "") { last--; }
+  return { side: "new", rows: rows.slice(first, last) };
+}
+
+/**
  * ファイルのパスが Markdown の拡張子か。
  * @param {string} path ファイルのパス。
  * @returns {boolean} Markdown なら true。
@@ -163,6 +203,7 @@ export const VIEW_MODES = {
     anchorSelector: "tbody > tr",
     includes: () => true,
     createRow: createSplitRow,
+    selectedRows: selectedTableRows,
   },
   /** 変更後のファイルそのもの。差分の情報は出さない。変更後のファイルがないファイルでは使えない。 */
   after: {
@@ -176,6 +217,7 @@ export const VIEW_MODES = {
     // 変更後にない行（削除だけの行）は出さない。
     includes: (row) => row.isGap || Boolean(row.right),
     createRow: createAfterRow,
+    selectedRows: selectedTableRows,
   },
   /** 変更後のファイルをレンダリングしたもの。今は Markdown だけ。差分の情報は出さない。変更後のファイルがないファイルでは使えない。 */
   preview: {
@@ -187,6 +229,7 @@ export const VIEW_MODES = {
     displayRowLimit: 20000,
     anchorSelector: ".markdown-document [data-source-start]",
     createContent: createPreview,
+    selectedRows: selectedPreviewRows,
   },
   /** どの表示でも描けないファイル。セレクターの選択肢にはなく、理由だけを出す。 */
   none: {

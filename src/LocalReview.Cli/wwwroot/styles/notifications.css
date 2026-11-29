@@ -1,4 +1,4 @@
-/* 通知（接続の状態は画面の下、エラーは右上） */
+/* 通知（接続の状態は画面の下、エラーと操作の結果は右上） */
 
 .connection-notice {
   position: fixed;
@@ -12,7 +12,8 @@
   box-shadow: var(--shadow-floating);
 }
 
-.error-toast {
+.error-toast,
+.info-toast {
   position: fixed;
   right: 16px;
   /* アプリのバーの下 */
@@ -20,7 +21,13 @@
   max-width: 480px;
   padding: 8px 16px;
   border-radius: var(--radius-large);
-  background: var(--error-surface);
   color: var(--text);
   box-shadow: var(--shadow-floating);
+}
+
+.error-toast { background: var(--error-surface); }
+
+.info-toast {
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
 }
