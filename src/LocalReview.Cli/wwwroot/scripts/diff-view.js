@@ -16,8 +16,8 @@ const MIN_SPLIT = 0.15;
 const MAX_SPLIT = 0.85;
 
 /**
- * ファイルを開いたときに、そのまま描く行数の上限。超えるときは「表示する」を押すまで描かない。
- * 5,000 行で描くのに 0.5 秒前後、10,000 行で 1.5 秒前後かかったことから、待たされる感じが出ない値にした。
+ * ファイルを開いたときに、そのまま描く行数の上限。超えるときは「表示する」を押すまで描かない。表示が drawRowLimit を持てば、そちらを使う。
+ * 左右の表で 5,000 行を描くのに 0.5 秒前後、10,000 行で 1.5 秒前後かかったことから、待たされる感じが出ない値にした。
  */
 const DRAW_ROW_LIMIT = 5000;
 
@@ -243,7 +243,7 @@ export function createDiffView() {
     fragment.append(head);
     elementOfRow = new Map();
     const rowCount = drawnRowCount();
-    if (!isDrawAccepted && rowCount > DRAW_ROW_LIMIT) {
+    if (!isDrawAccepted && rowCount > (mode.drawRowLimit ?? DRAW_ROW_LIMIT)) {
       const text = `このファイルは ${rowCount.toLocaleString("ja-JP")} 行あり、描くのに時間がかかるため、まだ表示していません。`;
       head.append(createNotice(text, "表示する", () => {
         isDrawAccepted = true;

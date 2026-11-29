@@ -8,6 +8,7 @@
 // - hasSplitResizer: 左右の幅を変えるハンドルを置くか
 // - canShow(file): このファイル（/file のレスポンス）をこの表示で描けるか。描けない表示はセレクターで押せなくする
 // - anchorSelector: 表示を切り替えるときに位置を合わせる要素のセレクター
+// - drawRowLimit: （省略可）ファイルを開いたときに、そのまま描く行数の上限。省略すると差分ビューの既定（5,000 行）
 // 選択肢にない表示（none）は、どの表示でも描けないファイルに使う。message(file) で、表示できない理由を返す。
 // 表で表示するもの:
 // - includes(row): その行を表示するか
@@ -182,6 +183,8 @@ export const VIEW_MODES = {
     showsChangeMap: false,
     hasSplitResizer: false,
     canShow: (file) => hasAfter(file) && isMarkdown(file.change.path),
+    // 見出し・段落・箇条書き・コード・表が混ざった Markdown で、20,000 行が 0.5 秒台、50,000 行で 1.5 秒前後だった。左右の 5,000 行と同じくらいの待ち時間になる値。
+    drawRowLimit: 20000,
     anchorSelector: ".markdown-document [data-source-start]",
     createContent: createPreview,
   },
