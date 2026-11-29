@@ -114,6 +114,10 @@
 
 .code-cell.is-left { border-right: 1px solid var(--border); }
 
+/* 「左右」で文字を選ぶときは、選び始めた側だけを選べるようにする（反対側の列に選択が広がらないように） */
+.diff-table.is-selecting-left .code-cell.is-right,
+.diff-table.is-selecting-right .code-cell.is-left { user-select: none; }
+
 .line-number.is-deleted { background: var(--deleted-number); }
 .code-cell.is-deleted { background: var(--deleted-line); }
 .line-number.is-added { background: var(--added-number); }

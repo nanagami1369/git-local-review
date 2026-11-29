@@ -3,7 +3,8 @@
 // 文字の形:
 // - コードを選んでいれば、1行目に「パス:開始行-終了行」（1行だけなら「パス:行」）、続けて選んだ行のコードをコードブロックで付ける
 //   作業ツリーのファイルがレビューしている範囲から変わっていても、コードで照合できるようにするため
-// - 変更前の側を選んだときは、パスは変更前のもので、行番号のあとに「（変更前）」を付ける。今のファイルにはない行のため
+// - 変更前の側を選んだときは、パスは変更前のもので、先頭に変更前のコミットを付ける（「短縮SHA:パス:行」、git の <commit>:<path> の書き方）
+//   今のファイルにはない行なので、どのコミットのファイルかが分からないと辿れないため
 // - 何も選んでいなければ、パスだけ
 
 import { showError, showInfo } from "./notifications.js";
@@ -11,21 +12,21 @@ import { registerShortcut } from "./shortcuts.js";
 
 /**
  * 場所の1行（「パス:行」）を作る。
- * @param {{ path: string, isBefore: boolean, lines: { number: number }[] }} location 選んでいる場所。
+ * @param {{ path: string, beforeSha: string | null, lines: { number: number }[] }} location 選んでいる場所。
  * @returns {string} 場所の1行。
  */
-function formatPlace({ path, isBefore, lines }) {
+function formatPlace({ path, beforeSha, lines }) {
   if (lines.length === 0) { return path; }
   const numbers = lines.map((line) => line.number);
   const first = Math.min(...numbers);
   const last = Math.max(...numbers);
   const range = first === last ? `${first}` : `${first}-${last}`;
-  return `${path}:${range}${isBefore ? "（変更前）" : ""}`;
+  return `${beforeSha ? `${beforeSha}:` : ""}${path}:${range}`;
 }
 
 /**
  * コピーする文字を作る。コードブロックの囲みは、コードの中のバッククォートの並びより長くする。
- * @param {{ path: string, isBefore: boolean, lines: { number: number, text: string }[] }} location 選んでいる場所。
+ * @param {{ path: string, beforeSha: string | null, lines: { number: number, text: string }[] }} location 選んでいる場所。
  * @returns {string} コピーする文字。
  */
 export function formatLocation(location) {
@@ -39,7 +40,7 @@ export function formatLocation(location) {
 
 /**
  * Ctrl+Shift+C で、選んでいる場所をコピーするようにする。
- * @param {() => ({ path: string, isBefore: boolean, lines: { number: number, text: string }[] } | null)} locate 選んでいる場所を返す。ファイルを表示していなければ null。
+ * @param {() => ({ path: string, beforeSha: string | null, lines: { number: number, text: string }[] } | null)} locate 選んでいる場所を返す。ファイルを表示していなければ null。
  * @returns {string} ショートカットの表示用の名前。
  */
 export function registerLocationCopy(locate) {

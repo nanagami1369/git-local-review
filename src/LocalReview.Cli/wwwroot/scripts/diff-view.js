@@ -99,6 +99,16 @@ export function createDiffView() {
     column.style.width = `${Math.max(0, Math.round(codeWidth * split))}px`;
   };
 
+  // 表で文字を選び始めたら、選び始めた側だけを選べるようにする。左右の表は行ごとに両側のセルが並ぶので、
+  // そのままだと複数の行を選ぶと反対側の列まで選択に入る。
+  view.addEventListener("mousedown", (event) => {
+    const table = event.target.closest?.(".diff-table");
+    const cell = event.target.closest?.(".code-cell");
+    if (!table || !cell) { return; }
+    table.classList.toggle("is-selecting-left", cell.classList.contains("is-left"));
+    table.classList.toggle("is-selecting-right", cell.classList.contains("is-right"));
+  });
+
   /**
    * 表の大きさが変わったら（ウィンドウやファイル一覧の幅の変更）左右の幅を計算し直す。
    * 行の折り返しで高さも変わるので、帯も描き直す。
@@ -356,20 +366,22 @@ export function createDiffView() {
       view.scrollTop = scrollTop;
     },
     /**
-     * 表示中のファイルで選んでいる場所。選んだ行があれば、その側（変更前なら元のパス）と行を返す。
+     * 表示中のファイルで選んでいる場所。選んだ行があれば、その側の行を返す。
+     * 変更前の側なら、パスは変更前のもので、変更前のコミットの短縮 SHA（beforeSha）を付ける。今のファイルにはない行のため。
      * コードを選んでいなければ lines は空。ファイルを表示していなければ null。
-     * @returns {{ path: string, isBefore: boolean, lines: { number: number, text: string }[] } | null} 選んでいる場所。
+     * @returns {{ path: string, beforeSha: string | null, lines: { number: number, text: string }[] } | null} 選んでいる場所。
      */
     selectedLocation() {
       if (!file || (needsConfirmation && !isConfirmed)) {
-        return file ? { path: file.change.path, isBefore: false, lines: [] } : null;
+        return file ? { path: file.change.path, beforeSha: null, lines: [] } : null;
       }
       const selection = window.getSelection();
       const range = selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
       const selected = range && range.intersectsNode(view) ? mode.selectedRows?.(range, { file, view, rowOf: rowOfElement }) : null;
       const isBefore = selected?.side === "old";
       const lines = (selected?.rows ?? []).map((row) => (isBefore ? row.left : row.right)).filter(Boolean);
-      return { path: isBefore ? (file.change.oldPath ?? file.change.path) : file.change.path, isBefore, lines };
+      if (!isBefore) { return { path: file.change.path, beforeSha: null, lines }; }
+      return { path: file.change.oldPath ?? file.change.path, beforeSha: sides[0]?.commit?.shortSha ?? null, lines };
     },
     /** ファイルの代わりに説明を出す。 */
     showMessage(text) {
