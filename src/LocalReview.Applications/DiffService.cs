@@ -149,7 +149,7 @@ public sealed class DiffService(IGitRepositoryFactory gitFactory, RangeService r
         if (load == FileLoad.Auto && lineCount > DrawLineLimit) {
             return new FileView(change, diff.IsBinary, diffIsWhole, true, lineCount, []);
         }
-        return new FileView(change, diff.IsBinary, diffIsWhole, false, lineCount, SideBySideBuilder.Build(diff));
+        return new FileView(change, diff.IsBinary, diffIsWhole, false, lineCount, SideBySideBuilder.Build(diff, DiffContextLines));
     }
 
     /// <summary>差分の行数を数える。</summary>

@@ -67,6 +67,26 @@ public sealed class SideBySideBuilderTests {
     }
 
     [Fact]
+    public void 末尾の変更のない行が前後の行数ちょうどなら末尾にも省略位置を置く() {
+        var diff = Diff(new DiffHunk(1, 1, [Added(1, "new"), Context(1, 2, "a"), Context(2, 3, "b")]));
+
+        var rows = SideBySideBuilder.Build(diff, contextLines: 2);
+
+        Assert.Equal(4, rows.Count);
+        Assert.True(rows[^1].IsGap);
+    }
+
+    [Fact]
+    public void 末尾の変更のない行が前後の行数より少なければファイルの終わりなので省略位置を置かない() {
+        var diff = Diff(new DiffHunk(1, 1, [Added(1, "new"), Context(1, 2, "a")]));
+
+        var rows = SideBySideBuilder.Build(diff, contextLines: 2);
+
+        Assert.Equal(2, rows.Count);
+        Assert.False(rows[^1].IsGap);
+    }
+
+    [Fact]
     public void 先頭から始まるハンクには省略位置を置かない() {
         var diff = Diff(new DiffHunk(0, 1, [Added(1, "new")]));
 
