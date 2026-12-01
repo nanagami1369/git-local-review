@@ -11,14 +11,21 @@ function comboOf({ key, ctrl = false, shift = false, alt = false }) {
 /**
  * ショートカットを登録し、表示用の名前（「Ctrl+M」など）を返す。
  * key は KeyboardEvent.key の値（大文字・小文字は区別しない）。run は押されたときに呼ぶ処理。
+ * Shift と押す記号のキーは、届く文字がキーボードの配列や環境で変わる（「[」と「{」など）。
+ * そのときは key に届きうる文字を配列で渡す。表示には配列の先頭を使う。
  */
 export function registerShortcut({ key, ctrl = false, shift = false, alt = false, run }) {
-  const combo = comboOf({ key, ctrl, shift, alt });
-  if (bindings.some((binding) => binding.combo === combo)) {
-    throw new Error(`ショートカット ${combo} はすでに登録されています。`);
+  const keys = Array.isArray(key) ? key : [key];
+  const combos = keys.map((item) => comboOf({ key: item, ctrl, shift, alt }));
+  for (const combo of combos) {
+    if (bindings.some((binding) => binding.combo === combo)) {
+      throw new Error(`ショートカット ${combo} はすでに登録されています。`);
+    }
   }
-  bindings.push({ combo, run });
-  return combo;
+  for (const combo of combos) {
+    bindings.push({ combo, run });
+  }
+  return combos[0];
 }
 
 document.addEventListener("keydown", (event) => {

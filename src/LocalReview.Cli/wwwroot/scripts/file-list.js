@@ -113,7 +113,8 @@ export function createFileList({ onSelect, onStatusChange }) {
   reviewedFold.setAttribute("aria-label", "レビュー済みを畳む");
   reviewedFold.append(createReviewedFoldIcon());
   reviewedFold.addEventListener("click", foldReviewed);
-  const foldShortcut = registerShortcut({ key: "f", ctrl: true, shift: true, run: foldReviewed });
+  // VS Code の「折りたたむ」（Ctrl+Shift+[）に合わせる。
+  const foldShortcut = registerShortcut({ key: ["[", "{"], ctrl: true, shift: true, run: foldReviewed });
   reviewedFold.title = `レビュー済みを畳む：すべて Reviewed のフォルダーを閉じ、残りのあるフォルダーを開く（${foldShortcut}）`;
 
   const renderSummary = () => {
