@@ -2,6 +2,7 @@
 
 import { changeLabelOf, createChangeBadge, renderLineStats } from "./change-labels.js";
 import { buildTree, collectFiles, fileName, sortedFiles, sortedFolders } from "./file-tree-model.js";
+import { registerShortcut } from "./shortcuts.js";
 import { createStatusMenu } from "./status-menu.js";
 import { STATUSES, countStatuses, statusOf } from "./statuses.js";
 
@@ -40,9 +41,48 @@ function createFolderIcon(isCollapsed) {
   return svg;
 }
 
+/** 「レビュー済みを畳む」ボタンのアイコン（上下から中央へ寄せる矢印）の SVG 要素を生成する。 */
+function createReviewedFoldIcon() {
+  const namespace = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(namespace, "svg");
+  svg.setAttribute("class", "reviewed-fold-icon");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ["M4.5 2.5l3.5 3.5 3.5-3.5", "M4.5 13.5l3.5-3.5 3.5 3.5", "M2 8h12"]) {
+    const path = document.createElementNS(namespace, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+/** フォルダーの配下のファイルが、すべて Reviewed か。 */
+function isReviewed(folder, statuses) {
+  return collectFiles(folder).every((file) => statusOf(statuses, file.path) === "Reviewed");
+}
+
+/** ツリーのすべてのフォルダー（子フォルダーの中も含む）を、visit(folder) に渡す。 */
+function visitFolders(node, visit) {
+  for (const folder of sortedFolders(node)) {
+    visit(folder);
+    visitFolders(folder, visit);
+  }
+}
+
+/** ツリーのフォルダーごとに、配下のファイルがすべて Reviewed かを、パスから引けるようにする。 */
+function folderReviewStates(files, statuses) {
+  const states = new Map();
+  visitFolders(buildTree(files), (folder) => {
+    states.set(folder.path, isReviewed(folder, statuses));
+  });
+  return states;
+}
+
 /**
  * ファイル一覧を作る。ファイルが選ばれたら onSelect(path)、ステータスが選ばれたら onStatusChange(path, status) を呼ぶ。
  * フォルダーの開閉は一覧の中で持つ。
+ * レビューが終わっていないファイルを見えるように残すため、「レビュー済みを畳む」（ボタンとショートカット）で、
+ * すべて Reviewed のフォルダーを閉じ、Reviewed でないファイルを含むフォルダーを開く。
  */
 export function createFileList({ onSelect, onStatusChange }) {
   const items = document.getElementById("file-items");
@@ -51,6 +91,30 @@ export function createFileList({ onSelect, onStatusChange }) {
   const collapsedFolders = new Set(readCollapsedFolders());
   /** 最後に表示した内容。フォルダーの開閉で描き直すときに使う。 */
   let model = { files: [], statuses: {}, selectedPath: null, isReadOnly: false };
+  /** 最後に表示したときに、すべて Reviewed だったフォルダーのパス。Reviewed でなくなったフォルダーを見つけるのに使う。 */
+  const reviewedFolders = new Set();
+
+  /** すべて Reviewed のフォルダーを閉じ、それ以外のフォルダーを開く。 */
+  const foldReviewed = () => {
+    visitFolders(buildTree(model.files), (folder) => {
+      if (isReviewed(folder, model.statuses)) {
+        collapsedFolders.add(folder.path);
+      } else {
+        collapsedFolders.delete(folder.path);
+      }
+    });
+    saveCollapsedFolders(collapsedFolders);
+    render();
+  };
+
+  const reviewedFold = document.createElement("button");
+  reviewedFold.type = "button";
+  reviewedFold.className = "reviewed-fold";
+  reviewedFold.setAttribute("aria-label", "レビュー済みを畳む");
+  reviewedFold.append(createReviewedFoldIcon());
+  reviewedFold.addEventListener("click", foldReviewed);
+  const foldShortcut = registerShortcut({ key: "f", ctrl: true, shift: true, run: foldReviewed });
+  reviewedFold.title = `レビュー済みを畳む：すべて Reviewed のフォルダーを閉じ、残りのあるフォルダーを開く（${foldShortcut}）`;
 
   const renderSummary = () => {
     const { files, statuses } = model;
@@ -75,7 +139,8 @@ export function createFileList({ onSelect, onStatusChange }) {
       progress.append(count);
     }
     progress.title = `Reviewed ${counts.Reviewed}/${files.length}・Pending ${counts.Pending}・Rejected ${counts.Rejected}`;
-    summary.replaceChildren(totals, progress);
+    reviewedFold.disabled = files.length === 0;
+    summary.replaceChildren(totals, progress, reviewedFold);
   };
 
   const createFolderRow = (folder, depth) => {
@@ -94,8 +159,7 @@ export function createFileList({ onSelect, onStatusChange }) {
     const count = document.createElement("span");
     count.className = "folder-item-count";
     const folderFiles = collectFiles(folder);
-    const reviewed = folderFiles.filter((file) => statusOf(model.statuses, file.path) === "Reviewed").length;
-    count.textContent = `${reviewed}/${folderFiles.length}`;
+    const reviewed = folderFiles.filter((file) => statusOf(model.statuses, file.path) === "Reviewed").length;    count.textContent = `${reviewed}/${folderFiles.length}`;
     count.title = `${folderFiles.length} ファイル中 ${reviewed} ファイルが Reviewed`;
     if (reviewed === folderFiles.length) { count.classList.add("is-complete"); }
 
@@ -165,8 +229,22 @@ export function createFileList({ onSelect, onStatusChange }) {
   };
 
   return {
-    /** ファイル、ステータス、選んでいるファイル、読み取り専用かを受け取って描き直す。 */
+    /**
+     * ファイル、ステータス、選んでいるファイル、読み取り専用かを受け取って描き直す。
+     * すべて Reviewed だったのに、ファイルが増えた（Head や範囲の変化）などで Reviewed でなくなったフォルダーは、
+     * 閉じたままだと残りが隠れるので開く。
+     */
     render(newModel) {
+      // 今の一覧にないフォルダーは、開閉も記録も変えない（一覧に戻ったときの状態を残す）。
+      let opened = false;
+      for (const [path, reviewed] of folderReviewStates(newModel.files, newModel.statuses)) {
+        if (reviewed) {
+          reviewedFolders.add(path);
+          continue;
+        }
+        if (reviewedFolders.delete(path) && collapsedFolders.delete(path)) { opened = true; }
+      }
+      if (opened) { saveCollapsedFolders(collapsedFolders); }
       model = newModel;
       render();
     },

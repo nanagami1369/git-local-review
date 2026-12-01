@@ -35,6 +35,36 @@
 }
 
 .review-count + .review-count { margin-left: 10px; }
+
+/* レビュー済みを畳むボタン。件数の行の右端に、アイコンだけで置く。 */
+.reviewed-fold {
+  flex: none;
+  display: inline-flex;
+  margin: -3px -6px -3px auto;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--text-muted);
+}
+
+.reviewed-fold:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.reviewed-fold:disabled { opacity: 0.4; }
+
+.reviewed-fold-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .review-count.is-reviewed { color: var(--added-text); }
 .review-count.is-pending { color: var(--notice); }
 .review-count.is-rejected { color: var(--deleted-text); }
