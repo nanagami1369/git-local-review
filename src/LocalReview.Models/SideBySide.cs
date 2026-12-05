@@ -64,29 +64,26 @@ public static class SideBySideBuilder {
     }
 
     /// <summary>
-    /// 似ている行どうしを対にするときの、比べる手間の上限。削除行の語の数の合計と追加行の語の数の合計の積で見積もる。
-    /// これを超える大きなブロックは、上から順に対にする（すべての組み合わせを比べると重くなるため）。
-    /// </summary>
-    private const long MaxAlignmentWork = 4_000_000;
-
-    /// <summary>
     /// バッファした削除行と追加行を対にして行一覧へ書き出し、バッファをクリアする。
-    /// 似ている行どうしを、順番を崩さずに対にする。行を足したり消したりして行の数がずれても、一か所だけ変えた行が正しく対になるようにするため。
+    /// 似ている行どうしを、順番を崩さずに対にする（<see cref="ChangeBlockAligner"/>）。行を足したり消したりして行の数がずれても、一か所だけ変えた行が正しく対になるようにするため。
     /// 対にならなかった行は、対と対の間で上から順に並べ、数が合わない分は反対側を空欄にする。
+    /// 比べる手間が上限を超えるまったく別物のブロックは、すべて上から順に並べる。
     /// </summary>
     /// <param name="rows">書き出し先の行一覧。</param>
     /// <param name="deleted">バッファした削除行。</param>
     /// <param name="added">バッファした追加行。</param>
     private static void FlushChanges(List<SideBySideRow> rows, List<DiffLine> deleted, List<DiffLine> added) {
-        var pairs = AlignBySimilarity(deleted, added);
+        var pairs = deleted.Count > 0 && added.Count > 0
+            ? ChangeBlockAligner.Align([.. deleted.Select(line => line.Text)], [.. added.Select(line => line.Text)]) ?? []
+            : [];
         var (deletedPosition, addedPosition) = (0, 0);
-        foreach (var (deletedIndex, addedIndex, comparison) in pairs) {
-            AddInOrder(rows, deleted, deletedPosition, deletedIndex, added, addedPosition, addedIndex);
+        foreach (var pair in pairs) {
+            AddInOrder(rows, deleted, deletedPosition, pair.OldIndex, added, addedPosition, pair.NewIndex);
             rows.Add(new SideBySideRow(
-                new SideBySideCell(deleted[deletedIndex].OldNumber!.Value, deleted[deletedIndex].Text, DiffLineKind.Deleted, comparison.Changes.Old),
-                new SideBySideCell(added[addedIndex].NewNumber!.Value, added[addedIndex].Text, DiffLineKind.Added, comparison.Changes.New),
+                new SideBySideCell(deleted[pair.OldIndex].OldNumber!.Value, deleted[pair.OldIndex].Text, DiffLineKind.Deleted, pair.Changes.Old),
+                new SideBySideCell(added[pair.NewIndex].NewNumber!.Value, added[pair.NewIndex].Text, DiffLineKind.Added, pair.Changes.New),
                 false));
-            (deletedPosition, addedPosition) = (deletedIndex + 1, addedIndex + 1);
+            (deletedPosition, addedPosition) = (pair.OldIndex + 1, pair.NewIndex + 1);
         }
         AddInOrder(rows, deleted, deletedPosition, deleted.Count, added, addedPosition, added.Count);
         deleted.Clear();
@@ -94,58 +91,8 @@ public static class SideBySideBuilder {
     }
 
     /// <summary>
-    /// 削除行と追加行から、順番を崩さずに、似ている度合いの合計が最も大きくなる対を選ぶ。
-    /// 似ていない（<see cref="InlineDiff.Compare"/> が <see langword="null"/> の）組は対にしない。比べる手間が上限を超えるときは対を選ばない。
-    /// </summary>
-    /// <param name="deleted">削除行。</param>
-    /// <param name="added">追加行。</param>
-    /// <returns>対にした削除行と追加行の位置と、比べた結果。上から順。</returns>
-    private static List<(int DeletedIndex, int AddedIndex, InlineComparison Comparison)> AlignBySimilarity(List<DiffLine> deleted, List<DiffLine> added) {
-        var pairs = new List<(int, int, InlineComparison)>();
-        if (deleted.Count == 0 || added.Count == 0) {
-            return pairs;
-        }
-        long deletedWork = deleted.Sum(line => InlineDiff.CountTokens(line.Text));
-        long addedWork = added.Sum(line => InlineDiff.CountTokens(line.Text));
-        if (deletedWork * addedWork > MaxAlignmentWork) {
-            return pairs;
-        }
-        var comparisons = new InlineComparison?[deleted.Count, added.Count];
-        for (var deletedIndex = 0; deletedIndex < deleted.Count; deletedIndex++) {
-            for (var addedIndex = 0; addedIndex < added.Count; addedIndex++) {
-                comparisons[deletedIndex, addedIndex] = InlineDiff.Compare(deleted[deletedIndex].Text, added[addedIndex].Text);
-            }
-        }
-        // best[i, j] は、削除行の i 番目以降と追加行の j 番目以降で選べる対の、似ている度合いの合計の最大。
-        var best = new double[deleted.Count + 1, added.Count + 1];
-        for (var deletedIndex = deleted.Count - 1; deletedIndex >= 0; deletedIndex--) {
-            for (var addedIndex = added.Count - 1; addedIndex >= 0; addedIndex--) {
-                var skip = Math.Max(best[deletedIndex + 1, addedIndex], best[deletedIndex, addedIndex + 1]);
-                var comparison = comparisons[deletedIndex, addedIndex];
-                best[deletedIndex, addedIndex] = comparison is null
-                    ? skip
-                    : Math.Max(skip, comparison.Similarity + best[deletedIndex + 1, addedIndex + 1]);
-            }
-        }
-        var (deletedPosition, addedPosition) = (0, 0);
-        while (deletedPosition < deleted.Count && addedPosition < added.Count) {
-            var comparison = comparisons[deletedPosition, addedPosition];
-            if (comparison is not null && best[deletedPosition, addedPosition] == comparison.Similarity + best[deletedPosition + 1, addedPosition + 1]) {
-                pairs.Add((deletedPosition, addedPosition, comparison));
-                deletedPosition++;
-                addedPosition++;
-            } else if (best[deletedPosition + 1, addedPosition] >= best[deletedPosition, addedPosition + 1]) {
-                deletedPosition++;
-            } else {
-                addedPosition++;
-            }
-        }
-        return pairs;
-    }
-
-    /// <summary>
     /// 対にならなかった削除行と追加行の範囲を、上から順に並べて行一覧へ書き出す。数が合わない分は反対側を空欄にする。
-    /// 似ている相手を選ばなかった行どうしでも、比べられれば行の中で変わった範囲を付ける（大きなブロックで対を選ばなかったとき）。
+    /// ここで並ぶ行どうしは似ていないことが多いが、比べられれば行の中で変わった範囲を付ける（手間が上限を超えて対を選ばなかったとき）。
     /// </summary>
     /// <param name="rows">書き出し先の行一覧。</param>
     /// <param name="deleted">削除行。</param>

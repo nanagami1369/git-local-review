@@ -5,11 +5,6 @@ namespace LocalReview.Models;
 /// <param name="Length">範囲の長さ。</param>
 public sealed record TextSpan(int Start, int Length);
 
-/// <summary>削除行と追加行を比べた結果。</summary>
-/// <param name="Changes">行の中で変わった範囲。</param>
-/// <param name="Similarity">似ている度合い。空白を除く文字数で、共通する部分が両方の行の平均に占める割合（0〜1）。</param>
-public sealed record InlineComparison(InlineChanges Changes, double Similarity);
-
 /// <summary>対にした削除行と追加行の、行の中で変わった範囲。</summary>
 /// <param name="Old">削除行の中で変わった範囲。</param>
 /// <param name="New">追加行の中で変わった範囲。</param>
@@ -25,30 +20,15 @@ public static class InlineDiff {
 
     /// <summary>
     /// 共通する部分の割合の下限。空白を除く文字数で、共通する部分が両方の行の平均のこれ未満なら、別の行どうしとみなして比べない。
-    /// 削除行と追加行を対にするときも、この割合に満たない組は対の候補にしない。
+    /// 削除行と追加行を対にするとき（<see cref="ChangeBlockAligner"/>）も、この割合に満たない組は対にしない。
     /// </summary>
-    private const double MinCommonRatio = 0.4;
+    internal const double MinCommonRatio = 0.4;
 
     /// <summary>削除行と追加行の、行の中で変わった範囲を求める。</summary>
     /// <param name="oldText">削除行の内容。</param>
     /// <param name="newText">追加行の内容。</param>
     /// <returns>変わった範囲。行が長すぎるか、共通する部分が少なすぎるときは <see langword="null"/>（行全体が変わったものとして扱う）。</returns>
     public static InlineChanges? Compute(string oldText, string newText) {
-        return Compare(oldText, newText)?.Changes;
-    }
-
-    /// <summary>行を語に分けたときの語の数を数える。比べる手間の見積もりに使う。</summary>
-    /// <param name="text">行の内容。</param>
-    /// <returns>語の数。</returns>
-    public static int CountTokens(string text) {
-        return Tokenize(text).Count;
-    }
-
-    /// <summary>削除行と追加行を比べ、行の中で変わった範囲と、似ている度合いを求める。</summary>
-    /// <param name="oldText">削除行の内容。</param>
-    /// <param name="newText">追加行の内容。</param>
-    /// <returns>比べた結果。行が長すぎるか、共通する部分が少なすぎるときは <see langword="null"/>（別の行どうしとみなす）。</returns>
-    public static InlineComparison? Compare(string oldText, string newText) {
         var oldTokens = Tokenize(oldText);
         var newTokens = Tokenize(newText);
         if ((long)oldTokens.Count * newTokens.Count > MaxTokenProduct) {
@@ -65,14 +45,13 @@ public static class InlineDiff {
         if (averageLength > 0 && commonLength < averageLength * MinCommonRatio) {
             return null;
         }
-        var changes = new InlineChanges(CollectChanges(oldTokens, oldCommon), CollectChanges(newTokens, newCommon));
-        return new InlineComparison(changes, averageLength > 0 ? Math.Min(1.0, commonLength / averageLength) : 1.0);
+        return new InlineChanges(CollectChanges(oldTokens, oldCommon), CollectChanges(newTokens, newCommon));
     }
 
     /// <summary>行を語に分ける。</summary>
     /// <param name="text">行の内容。</param>
     /// <returns>語の範囲の一覧。行の先頭から順に、隙間なく並ぶ。</returns>
-    private static List<TextSpan> Tokenize(string text) {
+    internal static List<TextSpan> Tokenize(string text) {
         var tokens = new List<TextSpan>();
         var position = 0;
         while (position < text.Length) {
@@ -151,7 +130,7 @@ public static class InlineDiff {
     /// <param name="text">行の内容。</param>
     /// <param name="span">数える範囲。</param>
     /// <returns>空白でない文字の数。</returns>
-    private static int CountNonWhiteSpace(string text, TextSpan span) {
+    internal static int CountNonWhiteSpace(string text, TextSpan span) {
         var count = 0;
         foreach (var character in text.AsSpan(span.Start, span.Length)) {
             if (!char.IsWhiteSpace(character)) {
@@ -165,7 +144,7 @@ public static class InlineDiff {
     /// <param name="tokens">語の一覧。</param>
     /// <param name="common">それぞれの語が共通する部分に含まれるか。</param>
     /// <returns>変わった範囲の一覧。</returns>
-    private static List<TextSpan> CollectChanges(List<TextSpan> tokens, bool[] common) {
+    internal static List<TextSpan> CollectChanges(List<TextSpan> tokens, bool[] common) {
         var changes = new List<TextSpan>();
         for (var i = 0; i < tokens.Count; i++) {
             if (common[i]) {
