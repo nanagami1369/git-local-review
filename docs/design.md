@@ -108,7 +108,7 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | `lr pr create --base <branch> [--head <branch>] --title <title> [--body <text> \| --body-file <path>]` | PR を起票する。`--head` の既定は今のブランチ。`--body-file -` で標準入力から読む | Claude |
 | `lr pr edit <PR ID> [--title <title>] [--body <text> \| --body-file <path>] [--base <branch>]` | Title、Description、Base を書き換える。指定したものだけ変える | Claude |
 | `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す。既定はアーカイブ済み以外（アクティブとリモート PR） | Claude |
-| `lr pr show <PR ID>` | PR の詳細（Title、Description、Base、Head、状態）を JSON で出す | Claude |
+| `lr pr show <PR ID>` | PR の詳細（Title、Description とその文字数、Base、Head、状態）を JSON で出す | Claude |
 | `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す | Claude |
 | `lr wait [--repo <path>,<path>...]` | 対象のリポジトリで、Claude に未配信のイベントが来るまで待ち、来たら JSON で出して終了する。複数のリポジトリはカンマで区切って1つの `--repo` に渡す（コマンド解析の ConsoleAppFramework は、同じオプションを2回書くと最後の値だけを使うため）。`--repo` を省略すると今のリポジトリが対象 | Claude |
 | `lr stop` | サーバーを終了する | ユーザー |
@@ -125,6 +125,7 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 - 同じリポジトリで、同じ Head のアーカイブ済みでない PR（アクティブかリモート PR）は1つまで。すでにあれば、その PR ID を出して終了コード 5 で終わる（Claude Code は `lr pr edit` に切り替える）。リモート PR もまだ終わっていない PR なので、同じ Head に2つ目を作らない
 - 同じ Head のアーカイブ済みの PR があるときは、起票したうえで「アーカイブ済みの PR p-3 が同じ Head にあります。続きなら lr pr unarchive を使えます」と1行添える
 - Head は起票後に変えられない（GitHub と同じ）
+- `lr pr create` と `lr pr edit` は、保存した Description の文字数（UTF-16 の単位）を1行出す（例: `Description: 3,512 文字`）。Claude Code は自分の書いた文の文字数を正確に数えにくいので、道具が数を返す
 
 出力例:
 
@@ -230,7 +231,8 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 - **← 一覧**：PR を開く前にいた一覧のタブに戻る。一覧から開いたときは、開いたタブを PR 詳細の URL に持たせる（例: `/pulls/p-7?from=archived`）。一覧を経ずに開いた（`lr open <PR ID>` など）ときはアクティブのタブに戻る。PR の今の状態では決めない。アーカイブしてから戻ったときに、アーカイブ済みのタブが開かないようにするため
 - タブは「概要」と「ファイル」。最初は「概要」を開く。Description を読んでから差分を見る流れにするため
 - 「概要」タブは Description を表示する。Claude Code が Title や Description を書き換えたら SSE で再表示する
-- タイトルのすぐ右と、Description の枠の右上の角に、コピーのアイコンを置く。GitHub などの PR を作るときに、タイトル欄と本文欄へそのまま貼れるようにするため。コピーする物の横に置くのは、GitHub のコードブロックなどと同じ置き方で、何をコピーするかを言葉で説明しなくて済むため。Description は Markdown のままコピーする。Description が空ならアイコンを出さない
+- Description は枠で囲み、枠の見出しの帯の左に Description の性質（文字数）、右に操作（コピー）を置く。GitHub のファイル表示のヘッダーと同じ並べ方。文字数は UTF-16 の単位で数え、上限は持たない（どこで使うかを道具は知らないため）
+- タイトルのすぐ右と、Description の枠の見出しの帯の右端に、コピーのアイコンを置く。GitHub などの PR を作るときに、タイトル欄と本文欄へそのまま貼れるようにするため。コピーする物の横に置くのは、GitHub のコードブロックなどと同じ置き方で、何をコピーするかを言葉で説明しなくて済むため。Description は Markdown のままコピーする。Description が空ならアイコンを出さない
 - 「ファイル」タブは範囲セレクター、ファイル一覧、差分表示で構成する
 - アーカイブ済みの PR は上部に「読み取り専用です。ステータスの変更はできません。」と出し、ステータスの変更をできなくする。差分は見られる。アーカイブ済みであることはバッジで分かるので、ここでは繰り返さない
 - Head のブランチが消えていたら、最後に記録した Head のコミットで表示し、「Head のブランチが見つかりません」と添える
@@ -642,6 +644,7 @@ scripts/install.ps1                     ソースからのインストールと�
 | 23 | 「← 一覧」を開く前にいたタブに戻す。PR の状態に「リモート PR」を足し、状態をメニューで選ぶ形にする。`pull.remote` / `pull.activated` イベント。設定（「リモート PR を使う」）。Skill の更新 | 完了 |
 | 24 | PR の状態をメニューで選ぶ形をやめ、今の状態のバッジと、行き先（リモート PR にする、アーカイブ、アクティブに戻す）のボタンにする | 完了 |
 | 25 | タイトルと Description（Markdown）のコピーを、それぞれの横にアイコンで置く | 完了 |
+| 26 | Description の文字数を、画面（Description の枠の見出し）と lr コマンド（`create` / `edit` の出力、`show` の JSON）に出す | 完了 |
 
 ### 試作で検証すること
 

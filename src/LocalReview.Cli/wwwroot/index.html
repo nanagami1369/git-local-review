@@ -74,7 +74,10 @@
 
     <section class="overview" id="overview" role="tabpanel" aria-labelledby="overview-tab" hidden>
       <div class="pull-body-frame">
-        <button type="button" class="copy-button" id="copy-body" title="Description を Markdown のままコピー" aria-label="Description をコピー"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg></button>
+        <div class="pull-body-header">
+          <span class="pull-body-length" id="pull-body-length"></span>
+          <button type="button" class="copy-button" id="copy-body" title="Description を Markdown のままコピー" aria-label="Description をコピー"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg></button>
+        </div>
         <article class="markdown-document" id="pull-body"></article>
       </div>
     </section>

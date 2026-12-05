@@ -92,6 +92,7 @@ public static class AgentEndpoints {
             pull.Id,
             pull.Title,
             includeBody ? pull.Body : null,
+            pull.Body.Length,
             pull.Base,
             pull.Head,
             ToStateName(pull.State),

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using ConsoleAppFramework;
@@ -37,6 +38,7 @@ public sealed class PullCommands {
         }
         var created = JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentPullCreated)!;
         Console.WriteLine($"起票しました（{created.Pull.Id}）: {LocalInstance.BuildPageUrl(instance, created.Pull.Id)}");
+        Console.WriteLine(FormatBodyLength(created.Pull));
         if (created.ArchivedSameHead is { } archived) {
             Console.WriteLine($"アーカイブ済みの PR {archived} が同じ Head にあります。続きなら lr pr unarchive {archived} を使えます。");
         }
@@ -76,6 +78,7 @@ public sealed class PullCommands {
             return ExitCodes.ReportFailure(reply);
         }
         Console.WriteLine($"書き換えました（{pullId}）");
+        Console.WriteLine(FormatBodyLength(JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentPull)!));
         return ExitCodes.Success;
     }
 
@@ -170,5 +173,12 @@ public sealed class PullCommands {
             await Console.Error.WriteLineAsync($"「{bodyFile}」を読めませんでした: {exception.Message}");
             return (null, ExitCodes.Error);
         }
+    }
+
+    /// <summary>Description の文字数を、lr コマンドの出力の1行にする。</summary>
+    /// <param name="pull">保存した後の PR。</param>
+    /// <returns>出力する行。</returns>
+    private static string FormatBodyLength(AgentPull pull) {
+        return $"Description: {pull.BodyLength.ToString("N0", CultureInfo.InvariantCulture)} 文字";
     }
 }

@@ -12,6 +12,7 @@ public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Re
 /// <param name="Id">PR の ID。</param>
 /// <param name="Title">タイトル。</param>
 /// <param name="Body">Description（Markdown）。一覧では省く。</param>
+/// <param name="BodyLength">Description の文字数（UTF-16 の単位）。一覧でも出す。</param>
 /// <param name="Base">Base のブランチ名。</param>
 /// <param name="Head">Head のブランチ名。</param>
 /// <param name="State">状態。<c>active</c>、<c>remote</c>、<c>archived</c> のどれか。</param>
@@ -22,6 +23,7 @@ public sealed record AgentPull(
     string Id,
     string Title,
     string? Body,
+    int BodyLength,
     string Base,
     string Head,
     string State,

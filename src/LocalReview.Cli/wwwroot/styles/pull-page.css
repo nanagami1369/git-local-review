@@ -103,20 +103,30 @@
   padding: 16px 24px 32px;
 }
 
-/* Description の枠。右上の角にコピーのボタンを置く */
+/* Description の枠。見出しの帯の左に Description の性質（文字数）、右に操作（コピー）を置く */
 .pull-body-frame {
-  position: relative;
   max-width: 980px;
-  padding: 16px 48px 16px 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-large);
 }
 
-.pull-body-frame > .copy-button {
-  position: absolute;
-  top: 8px;
-  right: 8px;
+.pull-body-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 4px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+  border-radius: var(--radius-large) var(--radius-large) 0 0;
 }
+
+.pull-body-length {
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}
+
+.pull-body-frame > .markdown-document { padding: 16px 20px; }
 
 .files {
   flex: 1;

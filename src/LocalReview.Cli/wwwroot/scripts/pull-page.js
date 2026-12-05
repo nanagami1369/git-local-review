@@ -213,6 +213,8 @@ export async function initPullPage(pullId) {
     document.getElementById("archived-notice").hidden = pull.state !== "Archived";
     stateMoves.render(pull.state, state.useRemotePulls);
     document.getElementById("copy-body").disabled = !pull.body;
+    // 文字数は UTF-16 の単位で数える（サーバーや lr コマンドと同じ数え方）。
+    document.getElementById("pull-body-length").textContent = `${pull.body.length.toLocaleString("ja-JP")} 文字`;
     document.getElementById("pull-body").replaceChildren(pull.body
       ? renderMarkdownDocument(pull.body) ?? pull.body
       : Object.assign(document.createElement("p"), { className: "markdown-empty", textContent: "Description はありません。" }));
