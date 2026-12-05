@@ -5,6 +5,7 @@ Claude Code の作業を、本番の PR（GitHub / Azure DevOps）に出す前�
 - Claude Code がブランチを指定して PR を起票し、Title と Description で「何を、どういう意図でやったか」を書く
 - ユーザーは PR の一覧から選んで差分を見て、ファイルごとにステータスを付ける
 - 見終わった PR はユーザーがアーカイブする。待機している Claude Code はアーカイブを受け取り、その件を閉じる
+- 設定で有効にすると、ローカルのレビューを終えて GitHub などの PR（リモート PR）に出した PR を「リモート PR」にできる。アクティブの一覧から外れ、Claude Code にはレビューがリモート PR に移ったことが伝わる
 
 サーバーはユーザーごとに1つ動かす。複数の worktree や、add-dir で複数のリポジトリにまたがる Claude Code のセッションが並行して作業していても、1つの一覧でまとめて受け取れる。どのブランチをチェックアウトしていても、任意のブランチの PR を見られる。
 
@@ -17,13 +18,13 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | # | 要件 |
 |---|---|
 | R1 | Claude Code が Base と Head のブランチ、Title、Description（Markdown）を指定して PR を起票する。Title、Description、Base は起票後も Claude Code が書き換えられる |
-| R2 | PR は「アクティブ」と「アーカイブ済み」の2つの状態を持つ。UI の一覧は状態ごとに表示する |
+| R2 | PR は「アクティブ」「リモート PR」「アーカイブ済み」の3つの状態を持つ。UI の一覧は状態ごとに表示する。リモート PR は設定で有効にしたときだけ使う |
 | R3 | PR の差分を、Base との merge-base から Head までの変更としてファイルごとに表示する。Head がどこかの作業ツリーでチェックアウトされていれば、未コミットの変更も含める |
 | R4 | 差分の範囲を、Head のコミット単位（更新）で「変更前 → 変更後」と選べる。デフォルトは「分岐点 → 最新」。rebase や force push で消えたコミットも、以前の Head として変更前に選べる |
 | R5 | ファイルごとにステータスを付ける。`Unreviewed` / `Reviewed` / `Pending` / `Rejected` の4種類で、デフォルトは `Unreviewed`。ステータスは PR ごとに持つ |
 | R6 | ステータスを付けた後にそのファイルの内容が変わったら、`Unreviewed` に戻す |
-| R7 | PR をアーカイブできるのはユーザーだけ。アーカイブ済みの PR は読み取り専用になる。アーカイブから戻すのはユーザーも Claude Code もできる |
-| R8 | ユーザーがアーカイブしたこと（とアーカイブから戻したこと）を、待機している Claude Code に届ける |
+| R7 | PR をアーカイブ、またはリモート PR にできるのはユーザーだけ。アーカイブ済みの PR は読み取り専用になる。リモート PR は読み取り専用にしない。アーカイブから戻すのはユーザーも Claude Code もできる |
+| R8 | ユーザーが PR の状態を変えたこと（アーカイブ、リモート PR、アクティブに戻す）を、待機している Claude Code に届ける |
 | R9 | 起動が軽い |
 | R10 | 起動するサーバーはユーザーごとに1つまで。PR はリポジトリ（`git rev-parse --git-common-dir` の単位）に属する。同じ clone の worktree 同士は PR を共有し、別の clone は別のリポジトリとして扱う |
 
@@ -31,13 +32,15 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 
 | 区分 | 内容 |
 |---|---|
-| 渡す | PR（Title、Description、Base、Head、状態）、アーカイブとアーカイブからの戻し |
+| 渡す | PR（Title、Description、Base、Head、状態）、ユーザーによる状態の変化 |
 | 渡さない | ファイルのステータス |
 | 作らない | Approve / Reject / Merge の機能、行へのコメント |
 
 - **Approve と Merge を作らない理由**：このツールは本番の PR の前段。ここで Approve しても意味がなく、マージは本番の PR で行う
 - **ステータスを渡さない理由**：ステータスはレビュー途中の仮の判断。ユーザーが一度「良い」と思ったファイルに後から問題が見つかることはよくある。AI がステータスを確定した合意として扱うと、「さっき良いと言った」と扱われ、判断を覆しにくくなる。これを避けるため、仮の判断は渡さない
 - **アーカイブを渡す理由**：アーカイブは「この PR は見終わった」という事実で、仮の判断ではない。Claude Code が待つのをやめ、その件を閉じたと分かるように渡す
+- **リモート PR を渡す理由**：リモート PR は「ローカルのレビューは終わり、レビューはリモート PR に移った」という事実。PR はまだ終わっていないので、Claude Code は待ち続ける。渡さないと、Claude Code はまだローカルでレビュー中だと扱ってしまう
+- **リモート PR を読み取り専用にしない理由**：リモート PR のレビュワーの指摘で Claude Code がコードを直すと、変わったファイルは `Unreviewed` に戻る。ユーザーがそれを見て、ステータスを付けられるようにする
 - **行へのコメントを作らない理由**：コメント（スレッド）の機能は一度実装したが、使われなかったため削除した
 
 ### 制約
@@ -85,12 +88,13 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 
 1. Claude Code のセッション中に「レビューしよう」「PR 出して」と言う
 2. Claude Code が Skill に従って次を実行する
-   1. `lr pr list`：このリポジトリで、Head が今のブランチのアクティブな PR を探す
+   1. `lr pr list`：このリポジトリで、Head が今のブランチのアーカイブ済みでない PR（アクティブかリモート PR）を探す
    2. なければ `lr pr create` で起票する。あれば、必要に応じて `lr pr edit` で Title と Description を今の内容に合わせる
    3. `lr open <PR ID>`：サーバーがなければ起動し、ブラウザでその PR を開く
    4. `lr wait` をバックグラウンドで実行する
 3. ユーザーがブラウザで Description と差分を見る。Claude Code がコードを直すと、差分は画面に自動で反映される
 4. ユーザーが見終わったら PR をアーカイブする。`lr wait` がアーカイブを出力して終了し、Claude Code はその件を閉じる
+   - リモート PR を有効にしていれば、アーカイブの前にリモート PR にできる。`lr wait` がそれを出力して終了し、Claude Code はレビューがリモート PR に移ったと受け取って待ち続ける。リモート PR の指摘で Claude Code がコードを直したら、ユーザーはその差分を見られる。リモート PR が終わったらアーカイブする
 5. Claude Code のセッションを閉じると `lr wait` も終わる。サーバーは残る
 6. サーバーは、ブラウザも `lr wait` も接続していない状態が30分続くと自動で終了する
 7. 次のセッションでは 1 からやり直す。PR とステータスは保存されているので続きから再開できる。アーカイブ済みの PR のブランチで作業を再開するときは、Claude Code が `lr pr unarchive` で戻す
@@ -100,10 +104,10 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | コマンド | 動作 | 主な利用者 |
 |---|---|---|
 | `lr open [<PR ID>]` | サーバーを起動（または再利用）してブラウザを開く。PR ID を省略すると一覧を開く。サーバーの準備ができたら終了する | ユーザー / Claude |
-| `lr status` | サーバーの稼働状況、URL、`lr wait` がこのリポジトリを待ち受けているか、このリポジトリのアクティブな PR の数を出す | ユーザー / Claude |
+| `lr status` | サーバーの稼働状況、URL、`lr wait` がこのリポジトリを待ち受けているか、このリポジトリのアクティブな PR とリモート PR の数を分けて出す | ユーザー / Claude |
 | `lr pr create --base <branch> [--head <branch>] --title <title> [--body <text> \| --body-file <path>]` | PR を起票する。`--head` の既定は今のブランチ。`--body-file -` で標準入力から読む | Claude |
 | `lr pr edit <PR ID> [--title <title>] [--body <text> \| --body-file <path>] [--base <branch>]` | Title、Description、Base を書き換える。指定したものだけ変える | Claude |
-| `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す。既定はアクティブだけ | Claude |
+| `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す。既定はアーカイブ済み以外（アクティブとリモート PR） | Claude |
 | `lr pr show <PR ID>` | PR の詳細（Title、Description、Base、Head、状態）を JSON で出す | Claude |
 | `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す | Claude |
 | `lr wait [--repo <path>,<path>...]` | 対象のリポジトリで、Claude に未配信のイベントが来るまで待ち、来たら JSON で出して終了する。複数のリポジトリはカンマで区切って1つの `--repo` に渡す（コマンド解析の ConsoleAppFramework は、同じオプションを2回書くと最後の値だけを使うため）。`--repo` を省略すると今のリポジトリが対象 | Claude |
@@ -118,7 +122,7 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 
 - Head はローカルのブランチ。Base はローカルのブランチか、リモート追跡ブランチ（`origin/main` など）
 - Base と Head が同じブランチなら拒否する
-- 同じリポジトリで、同じ Head のアクティブな PR は1つまで。すでにあれば、その PR ID を出して終了コード 5 で終わる（Claude Code は `lr pr edit` に切り替える）
+- 同じリポジトリで、同じ Head のアーカイブ済みでない PR（アクティブかリモート PR）は1つまで。すでにあれば、その PR ID を出して終了コード 5 で終わる（Claude Code は `lr pr edit` に切り替える）。リモート PR もまだ終わっていない PR なので、同じ Head に2つ目を作らない
 - 同じ Head のアーカイブ済みの PR があるときは、起票したうえで「アーカイブ済みの PR p-3 が同じ Head にあります。続きなら lr pr unarchive を使えます」と1行添える
 - Head は起票後に変えられない（GitHub と同じ）
 
@@ -137,7 +141,7 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | 2 | サーバーが起動していない、または git リポジトリの外で実行した |
 | 3 | 指定した PR が存在しない |
 | 4 | 指定したリポジトリのどれかを、別の `lr wait` がすでに待ち受けている |
-| 5 | 同じ Head のアクティブな PR がすでにある（`lr pr create`、`lr pr unarchive`） |
+| 5 | 同じ Head のアーカイブ済みでない PR がすでにある（`lr pr create`、`lr pr unarchive`） |
 | 6 | PR がアーカイブ済みで変更できない（`lr pr edit`） |
 
 ### `lr wait` の詳細
@@ -163,17 +167,21 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | `type` | 発生するとき |
 |---|---|
 | `pull.archived` | ユーザーが PR をアーカイブした |
-| `pull.unarchived` | ユーザーが PR をアーカイブから戻した（Claude Code 自身が戻した場合は出さない） |
+| `pull.remote` | ユーザーが PR をリモート PR にした |
+| `pull.activated` | ユーザーが PR をアクティブに戻した（アーカイブ済みからでもリモート PR からでも。Claude Code 自身が戻した場合は出さない） |
+
+- `type` は変えた後の状態で決める。以前の `pull.unarchived` は `pull.activated` にまとめた
 
 ## 5. UI
 
-画面は「PR 一覧」と「PR 詳細」の2つ。
+画面は「PR 一覧」と「PR 詳細」の2つ。上部のバー（アプリ名、Claude の待機状態、[設定]、[終了]）は両方に出す。
 
 ### PR 一覧
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ LocalReview   [アクティブ 3] [アーカイブ済み 12]          ● Claude 待機中 │
+│ LocalReview                    ● Claude 待機中  [設定]  [終了]      │
+│ [アクティブ 3] [リモート PR 2] [アーカイブ済み 12]                     │
 ├──────────────────────────────────────────────────────────────────┤
 │ C:\Source\app                                                    │
 │   p-7  merge-base の取得を非同期にする   main ← feature/async        │
@@ -188,12 +196,14 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 - 差分の件数やステータスの進み具合は出さない。行ごとに git を呼ぶと一覧が重くなるため
 - PR がなければ「PR はまだありません。Claude Code に『PR 出して』と頼むと起票されます」と出す
 - リポジトリが見つからない（移動・削除した）PR も一覧に残し、「リポジトリが見つかりません」と添える
+- 「リモート PR」のタブは、設定でリモート PR を有効にしたときだけ出す。無効のときは、リモート PR の PR を「アクティブ」のタブに出す（PR の状態は変えない）
+- 開いているタブは URL に残す（アクティブは `/`、リモート PR は `/#remote`、アーカイブ済みは `/#archived`）
 
 ### PR 詳細
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ ← 一覧   p-7 merge-base の取得を非同期にする               [アーカイブ]  ● Claude 待機中 │
+│ ← 一覧   p-7 merge-base の取得を非同期にする               [アクティブ ▾]            │
 │ C:\Source\app   main ← feature/async                                        │
 │ [概要] [ファイル]                                                            │
 ├────────────────────────────────────────────────────────────────────────────┤
@@ -211,7 +221,9 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 └───────────────────┴────────────────────────────────────────────────────────┘
 ```
 
-- ヘッダーに PR ID、Title、リポジトリ、Base ← Head、[アーカイブ]（アーカイブ済みなら [戻す]）を出す
+- ヘッダーに PR ID、Title、リポジトリ、Base ← Head、PR の状態を出す
+- **PR の状態**：今の状態を出したボタンを押すとメニューが開き、「アクティブ」「リモート PR」「アーカイブ済み」から選ぶ。ファイルのステータスと同じ形にする。状態を変えると Claude Code に伝わるので、表示の切り替え（トグルやセグメント）のような押せば変わる形にはしない。リモート PR が無効のときは、メニューに「リモート PR」を出さない（今リモート PR の PR では、今の状態として出す）
+- **← 一覧**：PR を開く前にいた一覧のタブに戻る。一覧から開いたときは、開いたタブを PR 詳細の URL に持たせる（例: `/pulls/p-7?from=archived`）。一覧を経ずに開いた（`lr open <PR ID>` など）ときはアクティブのタブに戻る。PR の今の状態では決めない。アーカイブしてから戻ったときに、アーカイブ済みのタブが開かないようにするため
 - タブは「概要」と「ファイル」。最初は「概要」を開く。Description を読んでから差分を見る流れにするため
 - 「概要」タブは Description を表示する。Claude Code が Title や Description を書き換えたら SSE で再表示する
 - 「ファイル」タブは範囲セレクター、ファイル一覧、差分表示で構成する
@@ -357,6 +369,13 @@ Azure DevOps の「更新（Update）」に当たるものを、Head のコミ�
 - PR 詳細では、その PR のリポジトリを待ち受けている `lr wait` があれば「Claude 待機中」、なければ「Claude 未接続」と出す
 - PR 一覧では、`lr wait` が1つでも接続していれば「Claude 待機中」と出す
 
+### 設定
+
+- 上部のバーの「終了」の左に「設定」ボタンを置き、押すとポップオーバーで設定を出す。設定はサーバー全体のものなので、どの画面からでも開けるようにする。項目が増えたらページにすることを考える
+- 項目は「リモート PR を使う」のトグルだけ。既定は無効
+- 設定はユーザーごとに1つ。リポジトリごとには持たない。PR 一覧のタブはリポジトリをまたいで1つなので、リポジトリごとの設定ではタブを出すかが決まらない。有効にしても、使わないリポジトリでは空のタブが1つあるだけで困らない
+- 設定を変えたら、開いている画面にも SSE で反映する
+
 ### UI のファイル構成
 
 `src/LocalReview.Cli/wwwroot/` に置く。バンドラーや npm は使わず、ブラウザがそのまま読める形で書く。
@@ -391,6 +410,7 @@ wwwroot/
   server.log
   pulls.json                          すべての PR（リポジトリの情報、Head の記録、範囲の選択を含む）と、PR ID の採番
   review.json                         PR ごとのファイルのステータスと、最後に開いたファイル
+  settings.json                       設定（第5節「設定」）
 ```
 
 - PR はリポジトリをキー（`repositoryKey`）にして持つ。キーは、リポジトリの共通フォルダー（`git rev-parse --path-format=absolute --git-common-dir` の結果）のフルパスを正規化（大文字化、末尾の区切り文字を除去）した文字列の SHA-256 の先頭16桁
@@ -404,7 +424,7 @@ wwwroot/
 ### PR
 
 ```
-Pull       { id, repositoryKey, title, body, base, head, state (active | archived), createdAt, updatedAt,
+Pull       { id, repositoryKey, title, body, base, head, state (active | remote | archived), createdAt, updatedAt,
              stateChanges[], headRecords[], rangeSelection }
 StateChange { state, changedBy (human | agent), changedAt, deliveredToAgent }
 HeadRecord  { sha, mergeBase, recordedAt }
@@ -438,14 +458,15 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 |---|---|
 | `GET /api/ui/pulls?state` | PR 一覧（リポジトリごと） |
 | `GET /api/ui/pulls/{id}` | PR の詳細（Title、Description、Base、Head、状態、リポジトリ） |
-| `POST /api/ui/pulls/{id}/archive` / `unarchive` | アーカイブ / 戻す |
+| `PUT /api/ui/pulls/{id}/state` | PR の状態を変える（`active` / `remote` / `archived`） |
+| `GET /api/ui/settings` / `PUT /api/ui/settings` | 設定の取得 / 変更 |
 | `GET /api/ui/pulls/{id}/range` | 範囲（Base、merge-base、コミット列、以前の Head、選択、差分を取る SHA） |
 | `PUT /api/ui/pulls/{id}/range` | 範囲を変更して保存 |
 | `POST /api/ui/pulls/{id}/range/reset` | 範囲をデフォルトに戻す |
 | `GET /api/ui/pulls/{id}/changes` | 現在の範囲のファイル一覧（変更種別、追加・削除行数、ステータス） |
 | `GET /api/ui/pulls/{id}/file?path` | 現在の範囲の1ファイル分のサイドバイサイド差分。一覧にないパスは拒否する |
 | `PUT /api/ui/pulls/{id}/status` | ステータスを変更 |
-| `GET /api/ui/events?pull` | SSE。PR の更新、Claude の待機状態、差分の変化。`pull` を指定すると、その PR の差分の監視を張る |
+| `GET /api/ui/events?pull` | SSE。PR の更新、Claude の待機状態、差分の変化、設定の変更。`pull` を指定すると、その PR の差分の監視を張る |
 | `POST /api/ui/shutdown` | UI の「終了」ボタン用 |
 | `GET /api/agent/status?repo` | `lr status` 用 |
 | `POST /api/agent/pulls` | `lr pr create` 用 |
@@ -514,9 +535,11 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 - 「レビューしよう」「PR 出して」などで起動する
 - 第3節の手順 2 の順に実行する
 - コードを直したら、Description が実態とずれていないか見直し、ずれていれば `lr pr edit` で直す
-- `lr wait` は Bash のバックグラウンド実行で起動する。add-dir で複数のリポジトリを扱っているときは、PR を起票したリポジトリをカンマで区切ってすべて `--repo` に渡す。終了したら出力を読んで対応し、アクティブな PR が残っていればもう一度起動する
+- `lr wait` は Bash のバックグラウンド実行で起動する。add-dir で複数のリポジトリを扱っているときは、PR を起票したリポジトリをカンマで区切ってすべて `--repo` に渡す。終了したら出力を読んで対応し、アーカイブ済みでない PR（アクティブかリモート PR）が残っていればもう一度起動する
 - `lr wait` が終了コード 2 で終わったら `lr open` を実行してからやり直す
-- `pull.archived` を受け取ったら、その PR は閉じたものとして扱う。待ち受けているリポジトリにアクティブな PR が残っていなければ、`lr wait` を再起動しない
+- `pull.archived` を受け取ったら、その PR は閉じたものとして扱う。待ち受けているリポジトリにアーカイブ済みでない PR が残っていなければ、`lr wait` を再起動しない
+- `pull.remote` を受け取ったら、その PR のローカルのレビューは終わり、レビューがリモート PR に移ったと扱う。PR は閉じず、待ち続ける
+- `pull.activated` を受け取ったら、その PR のローカルのレビューを再開する
 - アーカイブ済みの PR のブランチで作業を再開するときは、新しく起票せず `lr pr unarchive` で戻す
 - `%LOCALAPPDATA%\LocalReview` の中は読まない
 
@@ -608,6 +631,7 @@ scripts/install.ps1                     ソースからのインストールと�
 | 20 | 大きなファイルも常に全体を返し、開いたときに表示する行数が多ければ、確認してから表示する | 完了 |
 | 21 | Ctrl+Shift+C で、選んでいる場所（パスと行、選んだコード）をコピーする | 完了 |
 | 22 | 「レビュー済みを畳む」（ボタンと Ctrl+Shift+[）。すべて Reviewed のフォルダーを閉じ、Reviewed でなくなったフォルダーは開く | 完了 |
+| 23 | 「← 一覧」を開く前にいたタブに戻す。PR の状態に「リモート PR」を足し、状態をメニューで選ぶ形にする。`pull.remote` / `pull.activated` イベント。設定（「リモート PR を使う」）。Skill の更新 | |
 
 ### 試作で検証すること
 
