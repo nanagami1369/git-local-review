@@ -492,6 +492,8 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
   - ブラウザは最初に `/?token=...` で開き、サーバーがトークンを Cookie（`HttpOnly`、`SameSite=Strict`）に移す
 - `Host` ヘッダーが `127.0.0.1:<port>` 以外のリクエストは拒否する。DNS リバインディング対策
 - 更新系のリクエストは `Origin` ヘッダーも確認する
+- `lr` コマンドはプロキシを通さずに接続する。`HTTP_PROXY` などが設定された環境では、127.0.0.1 宛ての通信もプロキシに送られてサーバーに届かないため
+- トークンを読めるのは、`instance.json` を読める本人（と管理者）だけ。人の操作（`/api/ui`）と Claude の操作（`/api/agent`）は同じトークンで通るので、両者の区別は防御ではなく、Skill で `%LOCALAPPDATA%LocalReview` を読まないと決めた協力の線である。本人の権限で動くものはリポジトリも直接読み書きできるので、ここで分けても守れるものはない
 
 ### 1インスタンスの保証
 
@@ -524,7 +526,8 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 - submodule の中で実行した場合は、submodule 自身がリポジトリになる
 - Head をどこでもチェックアウトしていないときは、コミット同士の操作（merge-base、コミット列、コミット同士の差分）を共通フォルダーで `git -C <共通フォルダー> ...` の形で呼ぶ。git は共通フォルダーの中で実行されるとそこをリポジトリとして扱うので、作業ツリーがなくても動く
 - Head をチェックアウトしている作業ツリーは `git worktree list --porcelain` で求める。作業中の変更を含む操作は `git -C <その作業ツリーのルート> ...` で呼ぶ
-- どちらも `-c core.quotepath=false -c core.longpaths=true -c core.fsmonitor=false` を付ける
+- どちらも `--literal-pathspecs -c core.quotepath=false -c core.longpaths=true -c core.fsmonitor=false` を付ける
+  - `--literal-pathspecs`：パスをパターンとして解釈させない。`app/[id]/page.tsx` のような名前が `app/i/page.tsx` などにも一致し、差分が混ざるため
   - `core.quotepath=false`：日本語などのファイル名をエスケープせずにそのまま出す。改行や `"` を含むパスは引き続きエスケープされるので、パーサーで元に戻す
   - `core.longpaths=true`：260文字を超えるパスを扱えるようにする（Git for Windows の設定）。`core.fsmonitor` はリポジトリの設定から任意のプログラムを起動できるため、このツールからは無効にする
 - 差分は `--no-color --no-ext-diff --no-textconv` を付ける。リポジトリの設定による外部プログラムの実行と、表示の加工を避ける

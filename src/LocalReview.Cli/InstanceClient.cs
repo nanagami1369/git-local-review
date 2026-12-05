@@ -43,7 +43,8 @@ public sealed class InstanceClient : IDisposable {
     /// <param name="info">接続先のサーバー。</param>
     public InstanceClient(InstanceInfo info) {
         // タイムアウトはリクエストごとに決める。lr wait はユーザーが書くまでレスポンスを待ち続けるため。
-        _http = new HttpClient {
+        // 接続先は常に 127.0.0.1 なのでプロキシを通さない。HTTP_PROXY などが設定された環境では、127.0.0.1 宛てもプロキシに送られ、サーバーに届かないため。
+        _http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) {
             BaseAddress = new Uri(info.BaseUrl),
             Timeout = Timeout.InfiniteTimeSpan,
         };

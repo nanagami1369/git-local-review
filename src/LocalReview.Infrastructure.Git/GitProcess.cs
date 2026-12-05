@@ -18,8 +18,10 @@ public static class GitProcess {
     /// <summary>
     /// すべての呼び出しに付ける設定。
     /// 日本語のパスをそのまま出し、長いパスを扱えるようにし、リポジトリの設定による外部プログラムの起動（fsmonitor）を止める。
+    /// パスはパターンとして解釈させない（<c>--literal-pathspecs</c>）。<c>app/[id]/page.tsx</c> のような名前が、<c>app/i/page.tsx</c> などにも一致して差分が混ざるため。
     /// </summary>
     private static readonly string[] CommonOptions = [
+        "--literal-pathspecs",
         "-c", "core.quotepath=false",
         "-c", "core.longpaths=true",
         "-c", "core.fsmonitor=false",
