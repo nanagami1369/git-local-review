@@ -104,4 +104,4 @@ dotnet build
 dotnet test
 ```
 
-The design is described in [docs/design.md](docs/design.md). The screenshots use the [CodingShare](https://github.com/nanagami1369/CodingShare) repository.
+The design is described in [docs/design.md](docs/design.md).

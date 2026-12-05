@@ -104,4 +104,4 @@ dotnet build
 dotnet test
 ```
 
-設計は [docs/design.md](docs/design.md) にある。スクリーンショットには [CodingShare](https://github.com/nanagami1369/CodingShare) のリポジトリを使っている。
+設計は [docs/design.md](docs/design.md) にある。
