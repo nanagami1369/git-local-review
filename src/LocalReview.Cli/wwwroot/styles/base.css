@@ -54,3 +54,34 @@ body.is-resizing {
 .diff-resizer:hover, .diff-resizer.is-dragging {
   background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 4px, transparent 4px);
 }
+
+/* コピーのボタン（アイコンだけ）。コピーする物のすぐ横か角に置く */
+.copy-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+}
+
+.copy-button:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.copy-button:disabled { visibility: hidden; }
+
+.copy-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+}

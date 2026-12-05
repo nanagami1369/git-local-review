@@ -103,24 +103,20 @@
   padding: 16px 24px 32px;
 }
 
-/* タイトルと Description のコピー。GitHub などの PR にそのまま貼るため */
-.overview-copies {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
+/* Description の枠。右上の角にコピーのボタンを置く */
+.pull-body-frame {
+  position: relative;
   max-width: 980px;
-  margin-bottom: 12px;
-}
-
-.overview-copy {
-  padding: 4px 12px;
+  padding: 16px 48px 16px 20px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-raised);
-  white-space: nowrap;
+  border-radius: var(--radius-large);
 }
 
-.overview-copy:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pull-body-frame > .copy-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
 
 .files {
   flex: 1;
@@ -135,4 +131,9 @@
   min-height: 0;
   display: grid;
   grid-template-columns: var(--file-list-width) minmax(0, 1fr);
+}
+
+.pull-heading > .copy-button {
+  align-self: center;
+  margin-left: -6px;
 }

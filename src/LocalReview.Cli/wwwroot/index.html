@@ -57,6 +57,7 @@
       <div class="pull-heading">
         <span class="pull-id" id="pull-id"></span>
         <h1 class="pull-title" id="pull-title">読み込み中…</h1>
+        <button type="button" class="copy-button" id="copy-title" title="タイトルをコピー" aria-label="タイトルをコピー"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg></button>
         <span class="pull-state" id="pull-state" role="status"></span>
         <div class="pull-moves" id="pull-moves" role="group" aria-label="PR の行き先"></div>
       </div>
@@ -72,11 +73,10 @@
     </header>
 
     <section class="overview" id="overview" role="tabpanel" aria-labelledby="overview-tab" hidden>
-      <div class="overview-copies" role="group" aria-label="リモート PR に貼るためのコピー">
-        <button type="button" class="overview-copy" id="copy-title" title="タイトルをクリップボードにコピーする">タイトルをコピー</button>
-        <button type="button" class="overview-copy" id="copy-body" title="Description を Markdown のままクリップボードにコピーする">Description をコピー</button>
+      <div class="pull-body-frame">
+        <button type="button" class="copy-button" id="copy-body" title="Description を Markdown のままコピー" aria-label="Description をコピー"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg></button>
+        <article class="markdown-document" id="pull-body"></article>
       </div>
-      <article class="markdown-document" id="pull-body"></article>
     </section>
 
     <section class="files" id="files" role="tabpanel" aria-labelledby="files-tab" hidden>
