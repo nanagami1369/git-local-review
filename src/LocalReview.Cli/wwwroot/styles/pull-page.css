@@ -103,6 +103,25 @@
   padding: 16px 24px 32px;
 }
 
+/* タイトルと Description のコピー。GitHub などの PR にそのまま貼るため */
+.overview-copies {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 980px;
+  margin-bottom: 12px;
+}
+
+.overview-copy {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  white-space: nowrap;
+}
+
+.overview-copy:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+
 .files {
   flex: 1;
   min-height: 0;

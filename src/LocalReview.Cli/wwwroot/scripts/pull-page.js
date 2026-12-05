@@ -11,7 +11,7 @@ import { filesInTreeOrder } from "./file-tree-model.js";
 import { registerLocationCopy } from "./location-copy.js";
 import { readPixelToken } from "./format.js";
 import { renderMarkdownDocument } from "./markdown-document.js";
-import { showError } from "./notifications.js";
+import { showError, showInfo } from "./notifications.js";
 import { createPullStateMoves } from "./pull-state-moves.js";
 import { listUrl, stateFromListKey } from "./pull-states.js";
 import { pointLabel, sideItems } from "./range-points.js";
@@ -212,6 +212,7 @@ export async function initPullPage(pullId) {
     document.title = `${pull.title} - LocalReview`;
     document.getElementById("archived-notice").hidden = pull.state !== "Archived";
     stateMoves.render(pull.state, state.useRemotePulls);
+    document.getElementById("copy-body").disabled = !pull.body;
     document.getElementById("pull-body").replaceChildren(pull.body
       ? renderMarkdownDocument(pull.body) ?? pull.body
       : Object.assign(document.createElement("p"), { className: "markdown-empty", textContent: "Description はありません。" }));
@@ -326,6 +327,21 @@ export async function initPullPage(pullId) {
   for (const button of document.querySelectorAll(".pull-tab")) {
     button.addEventListener("click", () => chooseTab(button.dataset.tab));
   }
+  /** GitHub などの PR に貼れるよう、テキストをクリップボードにコピーする。Description は Markdown のまま渡す。 */
+  const copyText = async (text, name) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showInfo(`コピーしました：${name}`);
+    } catch (error) {
+      showError(error);
+    }
+  };
+  document.getElementById("copy-title").addEventListener("click", () => {
+    if (state.pull) { copyText(state.pull.title, "タイトル"); }
+  });
+  document.getElementById("copy-body").addEventListener("click", () => {
+    if (state.pull?.body) { copyText(state.pull.body, "Description（Markdown）"); }
+  });
   document.getElementById("range-reset").addEventListener("click", async () => {
     try {
       state.range = await api(pullApi("/range/reset"), { method: "POST" });
