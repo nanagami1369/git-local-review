@@ -12,10 +12,13 @@ import { registerLocationCopy } from "./location-copy.js";
 import { readPixelToken } from "./format.js";
 import { renderMarkdownDocument } from "./markdown-document.js";
 import { showError } from "./notifications.js";
+import { createPullStatePicker } from "./pull-state-picker.js";
+import { listUrl, stateFromListKey } from "./pull-states.js";
 import { pointLabel, sideItems } from "./range-points.js";
 import { createRangeSelector } from "./range-selector.js";
 import { makeResizable } from "./resizer.js";
 import { connectServer } from "./server-connection.js";
+import { createSettingsPanel } from "./settings-panel.js";
 import { statusOf } from "./statuses.js";
 
 /** タブは URL のハッシュで持つ。#files か #file=... ならファイル、それ以外は概要。 */
@@ -49,6 +52,8 @@ export async function initPullPage(pullId) {
     refreshQueued: false,
     /** 差分を一度でも読み込んだか。「ファイル」タブを初めて開いたときに読み込む。 */
     filesLoaded: false,
+    /** リモート PR を使う設定か。 */
+    useRemotePulls: false,
   };
 
   const pullApi = (suffix) => `/api/ui/pulls/${encodeURIComponent(pullId)}${suffix}`;
@@ -98,7 +103,7 @@ export async function initPullPage(pullId) {
   const updateLocationHash = () => {
     if (document.getElementById("files").hidden) { return; }
     const hash = state.selectedPath ? `#file=${encodeURIComponent(state.selectedPath)}` : "#files";
-    history.replaceState(null, "", `${location.pathname}${hash}`);
+    history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
   };
 
   const loadFile = async () => {
@@ -205,15 +210,8 @@ export async function initPullPage(pullId) {
     document.getElementById("pull-repository").textContent = pull.repository;
     document.getElementById("branch-pair").replaceWith(Object.assign(createBranchPair(pull), { id: "branch-pair" }));
     document.title = `${pull.title} - LocalReview`;
-    const archived = pull.state === "Archived";
-    // アーカイブ済みの PR からは、アーカイブ済みのタブに戻る。
-    document.getElementById("back-link").href = archived ? "/#archived" : "/";
-    document.getElementById("archived-notice").hidden = !archived;
-    const archiveButton = document.getElementById("pull-archive");
-    archiveButton.textContent = archived ? "アーカイブから戻す" : "アーカイブ";
-    archiveButton.title = archived
-      ? "アクティブに戻して、ステータスを変更できるようにする"
-      : "見終わった PR をアーカイブする。読み取り専用になり、Claude Code に伝わる";
+    document.getElementById("archived-notice").hidden = pull.state !== "Archived";
+    statePicker.render(pull.state, state.useRemotePulls);
     document.getElementById("pull-body").replaceChildren(pull.body
       ? renderMarkdownDocument(pull.body) ?? pull.body
       : Object.assign(document.createElement("p"), { className: "markdown-empty", textContent: "Description はありません。" }));
@@ -225,7 +223,7 @@ export async function initPullPage(pullId) {
       state.pull = await api(pullApi(""));
       renderPullHeader();
       renderAgent();
-      // アーカイブ（または戻し）で読み取り専用が切り替わったら、差分の操作の出し分けを作り直す。
+      // 状態が変わったら（アーカイブすると読み取り専用になる）、差分の操作の出し分けを作り直す。
       if (previousState && previousState !== state.pull.state && state.filesLoaded) {
         state.lastChangesJson = null;
         state.lastFileJson = null;
@@ -260,7 +258,7 @@ export async function initPullPage(pullId) {
     if (tab === "files") {
       updateLocationHash();
     } else {
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(null, "", `${location.pathname}${location.search}`);
     }
   };
 
@@ -284,6 +282,24 @@ export async function initPullPage(pullId) {
   // ---- 開始 ----
 
   document.getElementById("pull-page").hidden = false;
+  // 「← 一覧」は、PR を開く前にいたタブに戻る。PR の今の状態では決めない（アーカイブした後にアーカイブ済みのタブが開かないように）。
+  document.getElementById("back-link").href = listUrl(stateFromListKey(new URLSearchParams(location.search).get("from")));
+  const statePicker = createPullStatePicker({
+    onChoose: async (pullState) => {
+      try {
+        await api(pullApi("/state"), { method: "PUT", body: JSON.stringify({ state: pullState }) });
+        await loadPull();
+      } catch (error) {
+        showError(error);
+      }
+    },
+  });
+  const settingsPanel = createSettingsPanel({
+    onChange: (settings) => {
+      state.useRemotePulls = settings.useRemotePulls;
+      if (state.pull) { statePicker.render(state.pull.state, state.useRemotePulls); }
+    },
+  });
   const pull = await loadPull();
   // URL にファイルの指定がなければ、最後に開いたファイル（サーバーの再起動前のものを含む）から始める。
   state.selectedPath = pathFromHash() ?? pull?.lastFile ?? null;
@@ -294,6 +310,7 @@ export async function initPullPage(pullId) {
       renderAgent();
     },
     onReconnected: () => {
+      settingsPanel.reload();
       loadPull();
       if (state.filesLoaded) { loadChanges(); }
     },
@@ -303,24 +320,12 @@ export async function initPullPage(pullId) {
     onChanges: (data) => {
       if (data.pullId === pullId && state.filesLoaded) { refreshChanges(); }
     },
+    onSettings: settingsPanel.apply,
   });
 
   for (const button of document.querySelectorAll(".pull-tab")) {
     button.addEventListener("click", () => chooseTab(button.dataset.tab));
   }
-  const archiveButton = document.getElementById("pull-archive");
-  archiveButton.addEventListener("click", async () => {
-    const action = isReadOnly() ? "unarchive" : "archive";
-    archiveButton.disabled = true;
-    try {
-      await api(pullApi(`/${action}`), { method: "POST" });
-      await loadPull();
-    } catch (error) {
-      showError(error);
-    } finally {
-      archiveButton.disabled = false;
-    }
-  });
   document.getElementById("range-reset").addEventListener("click", async () => {
     try {
       state.range = await api(pullApi("/range/reset"), { method: "POST" });

@@ -61,3 +61,8 @@ public abstract class BookFileStore<TBook>(string path, JsonTypeInfo<TBook> type
 /// <param name="directory">ステートファイルを置くフォルダー。</param>
 public sealed class PullFileStore(AppDirectory directory)
     : BookFileStore<PullBook>(directory.GetFilePath("pulls.json"), StoreJsonContext.Default.PullBook, PullBook.Empty);
+
+/// <summary>設定を <c>settings.json</c> に保存する。</summary>
+/// <param name="directory">ステートファイルを置くフォルダー。</param>
+public sealed class SettingsFileStore(AppDirectory directory)
+    : BookFileStore<AppSettings>(directory.GetFilePath("settings.json"), StoreJsonContext.Default.AppSettings, AppSettings.Default);

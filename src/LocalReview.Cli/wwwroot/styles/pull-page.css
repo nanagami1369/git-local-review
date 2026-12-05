@@ -39,13 +39,17 @@
   overflow-wrap: anywhere;
 }
 
-.pull-archive {
+/* PR の状態（今の状態を出し、押すとメニューで選ぶ） */
+.pull-state {
+  flex: none;
   margin-left: auto;
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-raised);
-  white-space: nowrap;
+  align-self: center;
+}
+
+.pull-state .picker-popover {
+  left: auto;
+  right: 0;
+  width: 320px;
 }
 
 .archived-notice {

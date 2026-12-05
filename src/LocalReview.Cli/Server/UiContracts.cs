@@ -58,6 +58,10 @@ public sealed record PullDetailResponse(
     DateTimeOffset UpdatedAt,
     string? LastFile);
 
+/// <summary>PR の状態の変更リクエスト。</summary>
+/// <param name="State">変えた後の状態。</param>
+public sealed record PullStateRequest(PullState State);
+
 /// <summary>ステータスの変更リクエスト。</summary>
 /// <param name="Path">ファイルのパス。</param>
 /// <param name="Status">付けるステータス。</param>

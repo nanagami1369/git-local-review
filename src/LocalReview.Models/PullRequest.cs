@@ -5,8 +5,21 @@ public enum PullState {
     /// <summary>レビュー中。</summary>
     Active,
 
+    /// <summary>ローカルのレビューを終え、レビューがリモート PR（GitHub などの PR）に移った。まだ終わっていないので読み取り専用にしない。</summary>
+    Remote,
+
     /// <summary>アーカイブ済み。読み取り専用。</summary>
     Archived,
+}
+
+/// <summary><see cref="PullState"/> の判定。</summary>
+public static class PullStateExtensions {
+    /// <summary>まだ終わっていない（アーカイブ済みでない）状態か。同じ Head に置けるのは、この状態の PR 1つまで。</summary>
+    /// <param name="state">PR の状態。</param>
+    /// <returns>アクティブかリモート PR なら <see langword="true"/>。</returns>
+    public static bool IsOpen(this PullState state) {
+        return state != PullState.Archived;
+    }
 }
 
 /// <summary>Claude Code が起票した PR。</summary>
@@ -55,7 +68,7 @@ public enum Actor {
     Agent,
 }
 
-/// <summary>PR の状態の変化。アーカイブとアーカイブからの戻し。</summary>
+/// <summary>PR の状態の変化。</summary>
 /// <param name="State">変化した後の状態。</param>
 /// <param name="ChangedBy">変えた人。</param>
 /// <param name="ChangedAt">変えた日時。</param>
@@ -69,7 +82,7 @@ public sealed record PullStateEvent(PullRequest Pull, PullState State);
 
 /// <summary>状態を変えた結果。</summary>
 /// <param name="Pull">変えた後の PR。変えられなかったときは <see langword="null"/>。</param>
-/// <param name="Duplicate">アーカイブから戻そうとした PR と同じ Head のアクティブな PR。あれば戻さない。</param>
+/// <param name="Duplicate">アーカイブから戻そうとした PR と同じ Head の、アーカイブ済みでない PR。あれば戻さない。</param>
 public sealed record PullStateResult(PullRequest? Pull, PullRequest? Duplicate);
 
 /// <summary>起票の内容。</summary>
@@ -84,7 +97,7 @@ public sealed record PullDraft(string RepositoryKey, string CommonDirectory, str
 
 /// <summary>起票の結果。</summary>
 /// <param name="Pull">起票した PR。重複で起票しなかったときは <see langword="null"/>。</param>
-/// <param name="Duplicate">同じ Head のアクティブな PR。あれば起票しない。</param>
+/// <param name="Duplicate">同じ Head の、アーカイブ済みでない PR。あれば起票しない。</param>
 /// <param name="ArchivedSameHead">同じ Head のアーカイブ済みの PR。最も新しいもの。</param>
 public sealed record PullCreation(PullRequest? Pull, PullRequest? Duplicate, PullRequest? ArchivedSameHead);
 
@@ -103,7 +116,7 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
     }
 
     /// <summary>
-    /// PR を起票する。同じリポジトリで同じ Head のアクティブな PR があれば起票せず、その PR を返す。
+    /// PR を起票する。同じリポジトリで同じ Head のアーカイブ済みでない PR があれば起票せず、その PR を返す。
     /// </summary>
     /// <param name="draft">起票の内容。</param>
     /// <param name="now">現在日時。</param>
@@ -113,7 +126,7 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
             .Where(pull => string.Equals(pull.RepositoryKey, draft.RepositoryKey, StringComparison.Ordinal)
                 && string.Equals(pull.Head, draft.Head, StringComparison.Ordinal))
             .ToList();
-        var duplicate = sameHead.SingleOrDefault(pull => pull.State == PullState.Active);
+        var duplicate = sameHead.SingleOrDefault(pull => pull.State.IsOpen());
         if (duplicate is not null) {
             return (this, new PullCreation(null, duplicate, null));
         }
@@ -127,7 +140,7 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
 
     /// <summary>
     /// PR の状態を変える。すでにその状態なら何もしない。
-    /// アーカイブから戻すとき、同じリポジトリで同じ Head のアクティブな PR があれば戻さない（アクティブな PR は Head ごとに1つまで）。
+    /// アーカイブから戻すとき、同じリポジトリで同じ Head のアーカイブ済みでない PR があれば戻さない（アーカイブ済みでない PR は Head ごとに1つまで）。
     /// ユーザーによる変化は、Claude に配信するまで未配信として残す。
     /// </summary>
     /// <param name="pullId">PR の ID。</param>
@@ -143,8 +156,8 @@ public sealed record PullBook(int LastPullNumber, IReadOnlyList<PullRequest> Pul
         if (current.State == state) {
             return (this, new PullStateResult(current, null));
         }
-        if (state == PullState.Active) {
-            var duplicate = Pulls.SingleOrDefault(pull => pull.State == PullState.Active
+        if (state.IsOpen() && !current.State.IsOpen()) {
+            var duplicate = Pulls.SingleOrDefault(pull => pull.State.IsOpen()
                 && string.Equals(pull.RepositoryKey, current.RepositoryKey, StringComparison.Ordinal)
                 && string.Equals(pull.Head, current.Head, StringComparison.Ordinal));
             if (duplicate is not null) {

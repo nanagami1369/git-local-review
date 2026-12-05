@@ -65,13 +65,14 @@ public sealed class Commands {
         if (status.Repository is not null) {
             Console.WriteLine($"リポジトリ: {status.Repository}");
             Console.WriteLine($"アクティブな PR: {status.ActivePulls}");
+            Console.WriteLine($"リモート PR: {status.RemotePulls}");
         }
         return ExitCodes.Success;
     }
 
     /// <summary>
-    /// 対象のリポジトリで、Claude に未配信のイベント（アーカイブ、アーカイブからの戻し）が来るまで待ち、来たら JSON で出力して終了する。期限はない。
-    /// Claude Code ではバックグラウンドで実行し、終了したら出力を読んで対応し、アクティブな PR が残っていればもう一度実行する。
+    /// 対象のリポジトリで、Claude に未配信のイベント（ユーザーによる PR の状態の変化）が来るまで待ち、来たら JSON で出力して終了する。期限はない。
+    /// Claude Code ではバックグラウンドで実行し、終了したら出力を読んで対応し、アーカイブ済みでない PR が残っていればもう一度実行する。
     /// </summary>
     /// <param name="repo">待ち受けるリポジトリ（の中のフォルダー）。複数のときはカンマで区切る。省略すると今のリポジトリ。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>

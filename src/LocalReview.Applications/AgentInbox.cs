@@ -8,7 +8,7 @@ namespace LocalReview.Applications;
 public sealed record AgentWaitResult(bool IsBusy, IReadOnlyList<PullStateEvent> PullEvents);
 
 /// <summary>
-/// Claude（lr wait）へ PR の状態の変化（アーカイブ、アーカイブからの戻し）を配信する。lr wait はリポジトリの集合を待ち受け、
+/// Claude（lr wait）へ PR の状態の変化（アーカイブ、リモート PR、アクティブへの戻し）を配信する。lr wait はリポジトリの集合を待ち受け、
 /// 同じリポジトリを待ち受けられる lr wait は1つだけ。別のリポジトリなら、別の Claude Code のセッションが同時に待ち受けられる。
 /// 未配信のイベントがあればすぐに返し、なければユーザーが状態を変えるまで待つ。
 /// </summary>

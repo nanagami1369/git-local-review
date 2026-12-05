@@ -56,3 +56,41 @@
 }
 
 .range-arrow { color: var(--text-muted); }
+
+/* 設定（ボタンと、押すと開くポップオーバー） */
+
+.settings { position: relative; }
+
+.settings-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 10;
+  width: 360px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-popover);
+}
+
+.setting {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.setting-switch { margin: 3px 0 0; }
+
+.setting-body {
+  display: grid;
+  gap: 2px;
+}
+
+.setting-name { font-weight: 600; }
+
+.setting-description {
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}

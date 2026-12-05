@@ -5,7 +5,8 @@ namespace LocalReview.Cli.Server;
 /// <param name="AgentWaiting">lr wait が待機中なら <see langword="true"/>。リポジトリを問い合わせたときは、そのリポジトリを待ち受けているか。</param>
 /// <param name="Repository">問い合わせたフォルダーを含むリポジトリの作業ツリーのルート。指定しなかった、またはリポジトリの外なら <see langword="null"/>。</param>
 /// <param name="ActivePulls">そのリポジトリのアクティブな PR の数。</param>
-public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Repository, int ActivePulls);
+/// <param name="RemotePulls">そのリポジトリのリモート PR の数。</param>
+public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Repository, int ActivePulls, int RemotePulls);
 
 /// <summary>Claude に渡す PR。</summary>
 /// <param name="Id">PR の ID。</param>
@@ -13,7 +14,7 @@ public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Re
 /// <param name="Body">Description（Markdown）。一覧では省く。</param>
 /// <param name="Base">Base のブランチ名。</param>
 /// <param name="Head">Head のブランチ名。</param>
-/// <param name="State">状態。<c>active</c> か <c>archived</c>。</param>
+/// <param name="State">状態。<c>active</c>、<c>remote</c>、<c>archived</c> のどれか。</param>
 /// <param name="Repository">リポジトリの作業ツリーのルート（最後に起票した作業ツリー）。</param>
 /// <param name="CreatedAt">起票日時。</param>
 /// <param name="UpdatedAt">最後に更新した日時。</param>
@@ -44,7 +45,7 @@ public sealed record AgentPullCreated(AgentPull Pull, string? ArchivedSameHead);
 public sealed record AgentPullReference(string Id, string Title, string Repository);
 
 /// <summary>Claude に渡すイベント。</summary>
-/// <param name="Type"><c>pull.archived</c> か <c>pull.unarchived</c>。</param>
+/// <param name="Type">変えた後の状態で決める。<c>pull.archived</c>、<c>pull.remote</c>、<c>pull.activated</c> のどれか。</param>
 /// <param name="Pull">対象の PR。</param>
 public sealed record AgentEventView(string Type, AgentPullReference Pull);
 

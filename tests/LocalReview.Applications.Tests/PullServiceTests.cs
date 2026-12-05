@@ -108,8 +108,8 @@ public sealed class PullServiceTests {
         var (service, _, _, notifier) = Create();
         var created = (await service.CreateAsync(Request(), Token)).Pull!;
 
-        var archived = await service.ArchiveAsync(created.Id, Token);
-        var restored = await service.UnarchiveAsync(created.Id, Actor.Agent, Token);
+        var archived = await service.ChangeStateByHumanAsync(created.Id, PullState.Archived, Token);
+        var restored = await service.UnarchiveByAgentAsync(created.Id, Token);
 
         Assert.Equal(PullState.Archived, archived.State);
         Assert.Equal(PullState.Active, restored.State);
@@ -120,11 +120,45 @@ public sealed class PullServiceTests {
     public async Task 同じHeadのアクティブなPRがあれば戻すときにエラーにする() {
         var (service, _, _, _) = Create();
         var first = (await service.CreateAsync(Request(), Token)).Pull!;
-        await service.ArchiveAsync(first.Id, Token);
+        await service.ChangeStateByHumanAsync(first.Id, PullState.Archived, Token);
         var second = (await service.CreateAsync(Request(), Token)).Pull!;
 
-        var exception = await Assert.ThrowsAsync<DuplicatePullException>(() => service.UnarchiveAsync(first.Id, Actor.Agent, Token));
+        var exception = await Assert.ThrowsAsync<DuplicatePullException>(() => service.UnarchiveByAgentAsync(first.Id, Token));
         Assert.Equal(second.Id, exception.ExistingPullId);
+    }
+
+    [Fact]
+    public async Task ClaudeはリモートPRをアクティブに戻さない() {
+        var (service, _, _, _) = Create();
+        var created = (await service.CreateAsync(Request(), Token)).Pull!;
+        await service.ChangeStateByHumanAsync(created.Id, PullState.Remote, Token);
+
+        var result = await service.UnarchiveByAgentAsync(created.Id, Token);
+
+        Assert.Equal(PullState.Remote, result.State);
+    }
+
+    [Fact]
+    public async Task リモートPRは書き換えられる() {
+        var (service, _, _, _) = Create();
+        var created = (await service.CreateAsync(Request(), Token)).Pull!;
+        await service.ChangeStateByHumanAsync(created.Id, PullState.Remote, Token);
+
+        var edited = await service.EditAsync(created.Id, new EditPullRequest("新しいタイトル", null, null), Token);
+
+        Assert.Equal("新しいタイトル", edited.Title);
+    }
+
+    [Fact]
+    public async Task 同じHeadのリモートPRがあれば起票しない() {
+        var (service, _, _, _) = Create();
+        var first = (await service.CreateAsync(Request(), Token)).Pull!;
+        await service.ChangeStateByHumanAsync(first.Id, PullState.Remote, Token);
+
+        var second = await service.CreateAsync(Request(), Token);
+
+        Assert.Null(second.Pull);
+        Assert.Equal(first.Id, second.Duplicate!.Id);
     }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;

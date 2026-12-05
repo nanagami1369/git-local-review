@@ -64,7 +64,7 @@ public sealed class PullService(
             ?? throw new ReviewException($"「{directory}」は git リポジトリの中ではありません。");
     }
 
-    /// <summary>PR を起票する。同じ Head のアクティブな PR があれば起票しない。</summary>
+    /// <summary>PR を起票する。同じ Head のアーカイブ済みでない PR があれば起票しない。</summary>
     /// <param name="request">起票のリクエスト。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>起票の結果。</returns>
@@ -113,7 +113,7 @@ public sealed class PullService(
     /// <exception cref="PullArchivedException">PR がアーカイブ済みのとき。</exception>
     /// <exception cref="ReviewException">Base のブランチが見つからない、タイトルが不正などのとき。</exception>
     public async Task<PullRequest> EditAsync(string pullId, EditPullRequest request, CancellationToken cancellationToken) {
-        var current = await GetActiveAsync(pullId, cancellationToken);
+        var current = await GetEditableAsync(pullId, cancellationToken);
         var title = request.Title is null ? null : NormalizeTitle(request.Title);
         var body = request.Body is null ? null : NormalizeBody(request.Body);
         var baseBranch = request.Base?.Trim();
@@ -142,24 +142,32 @@ public sealed class PullService(
         return updated;
     }
 
-    /// <summary>ユーザーが PR をアーカイブする。アーカイブは Claude に配信する。</summary>
+    /// <summary>ユーザーが PR の状態を変える。ユーザーによる変化は Claude に配信する。</summary>
     /// <param name="pullId">PR の ID。</param>
+    /// <param name="state">変えた後の状態。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>アーカイブした後の PR。</returns>
+    /// <returns>変えた後の PR。</returns>
     /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
-    public Task<PullRequest> ArchiveAsync(string pullId, CancellationToken cancellationToken) {
-        return ChangeStateAsync(pullId, PullState.Archived, Actor.Human, cancellationToken);
+    /// <exception cref="DuplicatePullException">アーカイブから戻すときに、同じ Head のアーカイブ済みでない PR がすでにあるとき。</exception>
+    public Task<PullRequest> ChangeStateByHumanAsync(string pullId, PullState state, CancellationToken cancellationToken) {
+        return ChangeStateAsync(pullId, state, Actor.Human, cancellationToken);
     }
 
-    /// <summary>PR をアーカイブから戻す。ユーザーが戻したときは Claude に配信する。</summary>
+    /// <summary>
+    /// Claude Code が PR をアーカイブから戻す。アーカイブ済みでなければ何もしない。
+    /// リモート PR をアクティブにするのはユーザーの判断なので、Claude Code からは変えない。
+    /// </summary>
     /// <param name="pullId">PR の ID。</param>
-    /// <param name="changedBy">戻す人。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>戻した後の PR。</returns>
     /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
-    /// <exception cref="DuplicatePullException">同じ Head のアクティブな PR がすでにあるとき。</exception>
-    public Task<PullRequest> UnarchiveAsync(string pullId, Actor changedBy, CancellationToken cancellationToken) {
-        return ChangeStateAsync(pullId, PullState.Active, changedBy, cancellationToken);
+    /// <exception cref="DuplicatePullException">同じ Head のアーカイブ済みでない PR がすでにあるとき。</exception>
+    public async Task<PullRequest> UnarchiveByAgentAsync(string pullId, CancellationToken cancellationToken) {
+        var pull = await GetAsync(pullId, cancellationToken);
+        if (pull.State != PullState.Archived) {
+            return pull;
+        }
+        return await ChangeStateAsync(pullId, PullState.Active, Actor.Agent, cancellationToken);
     }
 
     /// <summary>PR の状態を変える。</summary>
@@ -169,7 +177,7 @@ public sealed class PullService(
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>変えた後の PR。</returns>
     /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
-    /// <exception cref="DuplicatePullException">同じ Head のアクティブな PR がすでにあるとき。</exception>
+    /// <exception cref="DuplicatePullException">アーカイブから戻すときに、同じ Head のアーカイブ済みでない PR がすでにあるとき。</exception>
     private async Task<PullRequest> ChangeStateAsync(string pullId, PullState state, Actor changedBy, CancellationToken cancellationToken) {
         var now = _timeProvider.GetUtcNow();
         var result = await _store.UpdateAsync(
@@ -195,15 +203,15 @@ public sealed class PullService(
         return book.Find(pullId) ?? throw new PullNotFoundException(pullId);
     }
 
-    /// <summary>アクティブな PR を取得する。</summary>
+    /// <summary>変更できる（アーカイブ済みでない）PR を取得する。</summary>
     /// <param name="pullId">PR の ID。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>PR。</returns>
     /// <exception cref="PullNotFoundException">PR が存在しないとき。</exception>
     /// <exception cref="PullArchivedException">PR がアーカイブ済みのとき。</exception>
-    public async Task<PullRequest> GetActiveAsync(string pullId, CancellationToken cancellationToken) {
+    public async Task<PullRequest> GetEditableAsync(string pullId, CancellationToken cancellationToken) {
         var pull = await GetAsync(pullId, cancellationToken);
-        return pull.State == PullState.Active ? pull : throw new PullArchivedException(pullId);
+        return pull.State.IsOpen() ? pull : throw new PullArchivedException(pullId);
     }
 
     /// <summary>すべての PR を取得する。</summary>

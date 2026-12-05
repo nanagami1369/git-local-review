@@ -79,7 +79,7 @@ public sealed class PullCommands {
         return ExitCodes.Success;
     }
 
-    /// <summary>このリポジトリの PR を JSON で出力する。Description は含めない。</summary>
+    /// <summary>このリポジトリの PR を JSON で出力する。既定はアーカイブ済み以外（アクティブとリモート PR）。Description は含めない。</summary>
     /// <param name="archived">アーカイブ済みの PR だけを出す。</param>
     /// <param name="all">状態に関係なくすべての PR を出す。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
@@ -94,7 +94,7 @@ public sealed class PullCommands {
             return ExitCodes.Error;
         }
         using var client = new InstanceClient(instance);
-        var state = all ? "all" : archived ? "archived" : "active";
+        var state = all ? "all" : archived ? "archived" : "open";
         var reply = await client.ListPullsAsync(repository.WorkTreeRoot, state, cancellationToken);
         if (!reply.IsSuccess) {
             return ExitCodes.ReportFailure(reply);
@@ -106,7 +106,7 @@ public sealed class PullCommands {
     /// <summary>アーカイブ済みの PR をアクティブに戻す。</summary>
     /// <param name="pullId">PR の ID（例: p-7）。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>終了コード。PR が存在しなければ 3、同じ Head のアクティブな PR があれば 5。</returns>
+    /// <returns>終了コード。PR が存在しなければ 3、同じ Head のアーカイブ済みでない PR があれば 5。</returns>
     public async Task<int> Unarchive([Argument] string pullId, CancellationToken cancellationToken = default) {
         var instance = await CommandSupport.StartServerAsync(cancellationToken);
         if (instance is null) {
@@ -117,7 +117,11 @@ public sealed class PullCommands {
         if (!reply.IsSuccess) {
             return ExitCodes.ReportFailure(reply);
         }
-        Console.WriteLine($"アーカイブから戻しました（{pullId}）");
+        var pull = JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentPull)!;
+        // リモート PR はアーカイブ済みではないので、サーバーは状態を変えずに返す。
+        Console.WriteLine(string.Equals(pull.State, "remote", StringComparison.Ordinal)
+            ? $"{pullId} はリモート PR です。アーカイブ済みではないので、状態は変えていません。"
+            : $"アーカイブから戻しました（{pullId}）");
         return ExitCodes.Success;
     }
 

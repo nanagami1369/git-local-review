@@ -1,17 +1,28 @@
-// PR 一覧の画面。リポジトリごとに PR を並べ、アクティブとアーカイブ済みをタブで切り替える。
+// PR 一覧の画面。リポジトリごとに PR を並べ、状態（アクティブ、リモート PR、アーカイブ済み）をタブで切り替える。
 
 import { renderAgentState } from "./agent-state.js";
 import { api } from "./api.js";
 import { createBranchPair } from "./branch-pair.js";
 import { formatDate } from "./format.js";
 import { showError } from "./notifications.js";
+import { listStateOf, pullStateInfo, stateFromListKey } from "./pull-states.js";
 import { connectServer } from "./server-connection.js";
+import { createSettingsPanel } from "./settings-panel.js";
 
-function createPullRow(pull) {
+/** タブに PR がないときの表示。 */
+const EMPTY_MESSAGES = {
+  Active: "PR はまだありません。Claude Code に「PR 出して」と頼むと起票されます。",
+  Remote: "リモート PR はありません。GitHub などに PR を出したら、PR 詳細で状態を「リモート PR」にするとここに移ります。",
+  Archived: "アーカイブ済みの PR はありません。",
+};
+
+/** PR の行。PR 詳細の「← 一覧」で同じタブに戻れるよう、開いたタブ（listState）をリンクに持たせる。 */
+function createPullRow(pull, listState) {
   const li = document.createElement("li");
   const link = document.createElement("a");
   link.className = "pull-row";
-  link.href = `/pulls/${encodeURIComponent(pull.id)}`;
+  const listKey = pullStateInfo(listState).listKey;
+  link.href = `/pulls/${encodeURIComponent(pull.id)}${listKey ? `?from=${listKey}` : ""}`;
   const id = document.createElement("span");
   id.className = "pull-id";
   id.textContent = pull.id;
@@ -33,26 +44,31 @@ export function initPullListPage() {
   const tabs = [...document.querySelectorAll(".list-tab")];
   /** PR 一覧（/api/ui/pulls のレスポンスの pulls）。 */
   let pulls = [];
-  /** 表示している状態のタブ。 */
-  let listState = location.hash === "#archived" ? "Archived" : "Active";
+  /** リモート PR を使う設定か。設定を読み込むまでは使わないものとして描く。 */
+  let useRemotePulls = false;
+  /** URL のハッシュで選ばれているタブ。リモート PR を使わない設定のときは、表示ではアクティブに読み替える。 */
+  let requestedState = stateFromListKey(location.hash.slice(1));
+
+  /** 表示しているタブ。リモート PR のタブは、使う設定のときだけある。 */
+  const currentState = () => listStateOf(requestedState, useRemotePulls);
 
   const render = () => {
-    const counts = { Active: 0, Archived: 0 };
-    for (const pull of pulls) { counts[pull.state] += 1; }
+    const listState = currentState();
+    const counts = { Active: 0, Remote: 0, Archived: 0 };
+    for (const pull of pulls) { counts[listStateOf(pull.state, useRemotePulls)] += 1; }
     for (const tab of tabs) {
       const tabState = tab.dataset.state;
-      tab.textContent = `${tabState === "Active" ? "アクティブ" : "アーカイブ済み"} ${counts[tabState]}`;
+      tab.hidden = tabState === "Remote" && !useRemotePulls;
+      tab.textContent = `${pullStateInfo(tabState).label} ${counts[tabState]}`;
       tab.classList.toggle("is-current", tabState === listState);
       tab.setAttribute("aria-pressed", String(tabState === listState));
     }
 
-    const shown = pulls.filter((pull) => pull.state === listState);
+    const shown = pulls.filter((pull) => listStateOf(pull.state, useRemotePulls) === listState);
     if (shown.length === 0) {
       const message = document.createElement("p");
       message.className = "pull-list-empty";
-      message.textContent = listState === "Active"
-        ? "PR はまだありません。Claude Code に「PR 出して」と頼むと起票されます。"
-        : "アーカイブ済みの PR はありません。";
+      message.textContent = EMPTY_MESSAGES[listState];
       list.replaceChildren(message);
       return;
     }
@@ -78,7 +94,7 @@ export function initPullListPage() {
       }
       const rows = document.createElement("ul");
       rows.className = "pull-rows";
-      for (const pull of group) { rows.append(createPullRow(pull)); }
+      for (const pull of group) { rows.append(createPullRow(pull, listState)); }
       section.append(heading, rows);
       fragment.append(section);
     }
@@ -98,18 +114,29 @@ export function initPullListPage() {
   document.getElementById("pull-list-page").hidden = false;
   for (const tab of tabs) {
     tab.addEventListener("click", () => {
-      listState = tab.dataset.state;
-      // 詳細から戻ったときに同じタブを開けるよう、アーカイブ済みのタブは URL に残す。
-      history.replaceState(null, "", listState === "Archived" ? "/#archived" : "/");
+      requestedState = tab.dataset.state;
+      // 再読み込みしても同じタブを開けるよう、開いているタブは URL に残す。
+      const listKey = pullStateInfo(requestedState).listKey;
+      history.replaceState(null, "", listKey ? `/#${listKey}` : "/");
       render();
     });
   }
+  const settingsPanel = createSettingsPanel({
+    onChange: (settings) => {
+      useRemotePulls = settings.useRemotePulls;
+      render();
+    },
+  });
   const connection = connectServer({
     pullId: null,
     // 1つでもリポジトリを待ち受けていれば、待機中と出す。
     onAgent: (repositoryKeys) => renderAgentState(repositoryKeys.length > 0),
-    onReconnected: load,
+    onReconnected: () => {
+      settingsPanel.reload();
+      load();
+    },
     onPull: load,
+    onSettings: settingsPanel.apply,
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && !connection.isStopped()) { load(); }

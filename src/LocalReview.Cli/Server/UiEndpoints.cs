@@ -15,10 +15,8 @@ public static class UiEndpoints {
         ui.MapGet("/session", (AgentInbox inbox) => new SessionResponse(inbox.WaitingRepositories()));
         ui.MapGet("/pulls", ListPullsAsync);
         ui.MapGet("/pulls/{id}", GetPullAsync);
-        ui.MapPost("/pulls/{id}/archive", (string id, PullService pulls, CancellationToken cancellationToken) =>
-            pulls.ArchiveAsync(id, cancellationToken));
-        ui.MapPost("/pulls/{id}/unarchive", (string id, PullService pulls, CancellationToken cancellationToken) =>
-            pulls.UnarchiveAsync(id, Actor.Human, cancellationToken));
+        ui.MapPut("/pulls/{id}/state", (string id, PullStateRequest request, PullService pulls, CancellationToken cancellationToken) =>
+            pulls.ChangeStateByHumanAsync(id, request.State, cancellationToken));
         ui.MapGet("/pulls/{id}/range", async (string id, PullService pulls, RangeService service, CancellationToken cancellationToken) =>
             await service.GetCurrentAsync(await pulls.GetAsync(id, cancellationToken), cancellationToken));
         ui.MapPut("/pulls/{id}/range", (string id, ReviewSelection selection, RangeService service, CancellationToken cancellationToken) =>
@@ -31,6 +29,10 @@ public static class UiEndpoints {
             service.SetStatusAsync(id, request.Path, request.Status, cancellationToken));
         ui.MapGet("/pulls/{id}/file", (string id, string path, ReviewStatusService service, CancellationToken cancellationToken) =>
             service.GetFileAsync(id, path, cancellationToken));
+        ui.MapGet("/settings", (SettingsService settings, CancellationToken cancellationToken) =>
+            settings.GetAsync(cancellationToken));
+        ui.MapPut("/settings", (AppSettings request, SettingsService settings, CancellationToken cancellationToken) =>
+            settings.SaveAsync(request, cancellationToken));
         ui.MapGet("/events", StreamEventsAsync);
         ui.MapPost("/shutdown", ServerEndpoints.Shutdown);
     }

@@ -33,6 +33,9 @@ internal sealed class RecordingNotifier : IReviewNotifier {
 
     public void DiffChanged(string pullId) {
     }
+
+    public void SettingsChanged(AppSettings settings) {
+    }
 }
 
 /// <summary>

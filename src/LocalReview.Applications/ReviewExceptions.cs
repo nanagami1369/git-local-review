@@ -20,10 +20,10 @@ public sealed class PullArchivedException(string pullId) : ReviewException($"PR 
     public string PullId { get; } = pullId;
 }
 
-/// <summary>同じ Head のアクティブな PR がすでにあるため、起票やアーカイブからの戻しができない。</summary>
-/// <param name="existing">同じ Head のアクティブな PR。</param>
+/// <summary>同じ Head のアーカイブ済みでない PR がすでにあるため、起票やアーカイブからの戻しができない。</summary>
+/// <param name="existing">同じ Head のアーカイブ済みでない PR。</param>
 public sealed class DuplicatePullException(PullRequest existing)
-    : ReviewException($"Head が「{existing.Head}」のアクティブな PR {existing.Id} がすでにあります。") {
-    /// <summary>同じ Head のアクティブな PR の ID。</summary>
+    : ReviewException($"Head が「{existing.Head}」のアーカイブ済みでない PR {existing.Id} がすでにあります。") {
+    /// <summary>同じ Head のアーカイブ済みでない PR の ID。</summary>
     public string ExistingPullId { get; } = existing.Id;
 }

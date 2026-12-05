@@ -76,7 +76,7 @@ public sealed class ReviewStatusService(PullService pullService, DiffService dif
     /// <exception cref="PullArchivedException">PR がアーカイブ済みのとき。</exception>
     /// <exception cref="ReviewException">ファイルが範囲内の変更に含まれない、または内容を特定できないとき。</exception>
     public async Task<ReviewedChangeSet> SetStatusAsync(string pullId, string path, ReviewStatus status, CancellationToken cancellationToken) {
-        var pull = await _pullService.GetActiveAsync(pullId, cancellationToken);
+        var pull = await _pullService.GetEditableAsync(pullId, cancellationToken);
         var changes = await _diffService.GetChangesAsync(pull, cancellationToken);
         var change = DiffService.FindFile(changes, path)
             ?? throw new ReviewException($"「{path}」はこの範囲の変更に含まれていません。");

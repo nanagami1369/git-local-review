@@ -19,6 +19,7 @@ export function createPopover(trigger, popover, onOpen) {
       onOpen();
     },
     close() { popover.hidden = true; },
+    isOpen: () => !popover.hidden,
     contains: (target) => popover.contains(target) || trigger.contains(target),
   };
   trigger.addEventListener("click", () => (popover.hidden ? entry.open() : entry.close()));

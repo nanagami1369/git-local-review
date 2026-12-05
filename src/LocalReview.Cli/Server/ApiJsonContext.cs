@@ -19,6 +19,8 @@ namespace LocalReview.Cli.Server;
 [JsonSerializable(typeof(ReviewSelection))]
 [JsonSerializable(typeof(ReviewedChangeSet))]
 [JsonSerializable(typeof(StatusRequest))]
+[JsonSerializable(typeof(PullStateRequest))]
+[JsonSerializable(typeof(AppSettings))]
 [JsonSerializable(typeof(FileView))]
 [JsonSerializable(typeof(PullChangedEvent))]
 [JsonSerializable(typeof(AgentStateEvent))]

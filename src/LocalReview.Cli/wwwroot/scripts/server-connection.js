@@ -8,9 +8,10 @@ import { showError, showNotice } from "./notifications.js";
  * - onAgent(repositoryKeys): lr wait が待ち受けているリポジトリが分かったとき（最初と、変わるたび）
  * - onReconnected(): 切れていた接続が戻ったとき（切れている間の変化を取り直す）
  * - onPull(data) / onChanges(data): PR の変化、差分の変化
+ * - onSettings(settings): 設定が変わったとき（ほかの画面で変えたときも）
  * 戻り値の isStopped() は、画面からサーバーを終了したか。
  */
-export function connectServer({ pullId, onAgent, onReconnected, onPull, onChanges }) {
+export function connectServer({ pullId, onAgent, onReconnected, onPull, onChanges, onSettings }) {
   let stopped = false;
 
   const loadSession = async () => {
@@ -43,6 +44,7 @@ export function connectServer({ pullId, onAgent, onReconnected, onPull, onChange
   source.addEventListener("agent", (event) => onAgent(JSON.parse(event.data).waitingRepositories));
   source.addEventListener("pull", (event) => onPull?.(JSON.parse(event.data)));
   source.addEventListener("changes", (event) => onChanges?.(JSON.parse(event.data)));
+  source.addEventListener("settings", (event) => onSettings?.(JSON.parse(event.data)));
 
   document.getElementById("server-stop").addEventListener("click", async () => {
     if (!confirm("サーバーを終了しますか？\nPR とステータスは保存されているので、lr open で再開できます。")) { return; }

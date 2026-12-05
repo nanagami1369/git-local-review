@@ -15,7 +15,7 @@ public static class AgentEndpoints {
             ToAgentPull(await pulls.EditAsync(id, request, cancellationToken), includeBody: true));
         agent.MapGet("/pulls", ListAgentPullsAsync);
         agent.MapPost("/pulls/{id}/unarchive", async (string id, PullService pulls, CancellationToken cancellationToken) =>
-            ToAgentPull(await pulls.UnarchiveAsync(id, Actor.Agent, cancellationToken), includeBody: false));
+            ToAgentPull(await pulls.UnarchiveByAgentAsync(id, cancellationToken), includeBody: false));
         agent.MapGet("/pulls/{id}", async (string id, PullService pulls, CancellationToken cancellationToken) =>
             ToAgentPull(await pulls.GetAsync(id, cancellationToken), includeBody: true));
         agent.MapGet("/wait", WaitAsync);
@@ -31,24 +31,30 @@ public static class AgentEndpoints {
     private static async Task<StatusResponse> GetStatusAsync(
         string? directory, AgentInbox inbox, PullService pulls, CancellationToken cancellationToken) {
         if (string.IsNullOrEmpty(directory)) {
-            return new StatusResponse(Environment.ProcessId, inbox.WaitingRepositories().Count > 0, null, 0);
+            return new StatusResponse(Environment.ProcessId, inbox.WaitingRepositories().Count > 0, null, 0, 0);
         }
         var location = await pulls.LocateAsync(directory, cancellationToken);
-        var activeCount = (await pulls.ListAsync(cancellationToken))
-            .Count(pull => pull.State == PullState.Active && string.Equals(pull.RepositoryKey, location.Key, StringComparison.Ordinal));
-        return new StatusResponse(Environment.ProcessId, inbox.IsWaiting(location.Key), location.WorkTreeRoot, activeCount);
+        var repositoryPulls = (await pulls.ListAsync(cancellationToken))
+            .Where(pull => string.Equals(pull.RepositoryKey, location.Key, StringComparison.Ordinal))
+            .ToList();
+        return new StatusResponse(
+            Environment.ProcessId,
+            inbox.IsWaiting(location.Key),
+            location.WorkTreeRoot,
+            repositoryPulls.Count(pull => pull.State == PullState.Active),
+            repositoryPulls.Count(pull => pull.State == PullState.Remote));
     }
 
     /// <summary>lr pr create 用に PR を起票する。</summary>
     /// <param name="request">起票のリクエスト。</param>
     /// <param name="pulls">PR サービス。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>起票した PR。同じ Head のアクティブな PR があれば 409 とその ID。</returns>
+    /// <returns>起票した PR。同じ Head のアーカイブ済みでない PR があれば 409 とその ID。</returns>
     private static async Task<IResult> CreatePullAsync(CreatePullRequest request, PullService pulls, CancellationToken cancellationToken) {
         var result = await pulls.CreateAsync(request, cancellationToken);
         if (result.Duplicate is { } duplicate) {
             return Results.Json(
-                new ErrorResponse($"Head が「{duplicate.Head}」のアクティブな PR {duplicate.Id} がすでにあります。書き換えるには lr pr edit {duplicate.Id} を使ってください。", duplicate.Id),
+                new ErrorResponse($"Head が「{duplicate.Head}」のアーカイブ済みでない PR {duplicate.Id} がすでにあります。書き換えるには lr pr edit {duplicate.Id} を使ってください。", duplicate.Id),
                 ApiJsonContext.Default.ErrorResponse,
                 statusCode: StatusCodes.Status409Conflict);
         }
@@ -58,7 +64,7 @@ public static class AgentEndpoints {
 
     /// <summary>lr pr list 用に、指定したフォルダーのリポジトリの PR を返す。</summary>
     /// <param name="directory">lr コマンドのカレントフォルダー。</param>
-    /// <param name="state">絞り込む状態。<c>active</c>（既定）、<c>archived</c>、<c>all</c>。</param>
+    /// <param name="state">絞り込む状態。<c>open</c>（既定。アーカイブ済み以外）、<c>archived</c>、<c>all</c>。</param>
     /// <param name="pulls">PR サービス。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>PR の一覧。Description は省く。</returns>
@@ -70,7 +76,7 @@ public static class AgentEndpoints {
             .Where(pull => state switch {
                 "all" => true,
                 "archived" => pull.State == PullState.Archived,
-                _ => pull.State == PullState.Active,
+                _ => pull.State.IsOpen(),
             })
             .Select(pull => ToAgentPull(pull, includeBody: false))
             .ToList();
@@ -88,10 +94,32 @@ public static class AgentEndpoints {
             includeBody ? pull.Body : null,
             pull.Base,
             pull.Head,
-            pull.State == PullState.Active ? "active" : "archived",
+            ToStateName(pull.State),
             pull.WorkTreeRoot,
             pull.CreatedAt,
             pull.UpdatedAt);
+    }
+
+    /// <summary>PR の状態を Claude に渡す名前にする。</summary>
+    /// <param name="state">PR の状態。</param>
+    /// <returns><c>active</c>、<c>remote</c>、<c>archived</c> のどれか。</returns>
+    private static string ToStateName(PullState state) {
+        return state switch {
+            PullState.Remote => "remote",
+            PullState.Archived => "archived",
+            _ => "active",
+        };
+    }
+
+    /// <summary>Claude に渡すイベントの種類。変えた後の状態で決める。</summary>
+    /// <param name="state">変えた後の状態。</param>
+    /// <returns><c>pull.archived</c>、<c>pull.remote</c>、<c>pull.activated</c> のどれか。</returns>
+    private static string ToEventType(PullState state) {
+        return state switch {
+            PullState.Remote => "pull.remote",
+            PullState.Archived => "pull.archived",
+            _ => "pull.activated",
+        };
     }
 
     /// <summary>PR を Claude に渡す要約にする。</summary>
@@ -129,7 +157,7 @@ public static class AgentEndpoints {
                 return Results.Json(new ErrorResponse("別の lr wait が同じリポジトリをすでに待ち受けています。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status409Conflict);
             }
             var events = result.PullEvents
-                .Select(item => new AgentEventView(item.State == PullState.Archived ? "pull.archived" : "pull.unarchived", ToReference(item.Pull)))
+                .Select(item => new AgentEventView(ToEventType(item.State), ToReference(item.Pull)))
                 .ToList();
             return Results.Json(new AgentEventsResponse(events), ApiJsonContext.Default.AgentEventsResponse);
         } catch (OperationCanceledException) when (lifetime.ApplicationStopping.IsCancellationRequested && !context.RequestAborted.IsCancellationRequested) {

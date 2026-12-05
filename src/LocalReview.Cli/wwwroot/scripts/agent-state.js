@@ -7,6 +7,6 @@ export function renderAgentState(isWaiting) {
   element.classList.toggle("is-waiting", isWaiting);
   element.textContent = isWaiting ? "● Claude 待機中" : "○ Claude 未接続";
   element.title = isWaiting
-    ? "lr wait が待機しています。アーカイブはすぐ Claude に届きます。"
-    : "lr wait が待機していません。アーカイブは保存され、次に lr wait を起動したときに届きます。";
+    ? "lr wait が待機しています。PR の状態を変えると、すぐ Claude に届きます。"
+    : "lr wait が待機していません。PR の状態の変化は保存され、次に lr wait を起動したときに届きます。";
 }

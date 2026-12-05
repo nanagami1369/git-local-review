@@ -27,12 +27,25 @@
     <a class="app-title" href="/">LocalReview</a>
     <span class="app-bar-spacer"></span>
     <span class="agent-state" id="agent-state" role="status">○ Claude 未接続</span>
+    <div class="settings">
+      <button type="button" class="settings-trigger" id="settings-trigger" aria-haspopup="dialog" title="設定を開く">設定</button>
+      <div class="settings-popover" id="settings-popover" role="dialog" aria-label="設定" hidden>
+        <label class="setting">
+          <input type="checkbox" class="setting-switch" id="use-remote-pulls">
+          <span class="setting-body">
+            <span class="setting-name">リモート PR を使う</span>
+            <span class="setting-description">PR の状態に「リモート PR」を足す。GitHub などに PR を出した後の置き場で、アクティブの一覧から外れる。オフにすると、リモート PR の PR はアクティブのタブに出る</span>
+          </span>
+        </label>
+      </div>
+    </div>
     <button type="button" class="server-stop" id="server-stop" title="サーバーを終了する">終了</button>
   </header>
 
   <div class="pull-list-page" id="pull-list-page" hidden>
     <nav class="list-tabs" aria-label="PR の状態">
       <button type="button" class="list-tab" data-state="Active" id="active-tab">アクティブ</button>
+      <button type="button" class="list-tab" data-state="Remote" id="remote-tab" hidden>リモート PR</button>
       <button type="button" class="list-tab" data-state="Archived" id="archived-tab">アーカイブ済み</button>
     </nav>
     <main class="pull-list" id="pull-list"></main>
@@ -44,7 +57,12 @@
       <div class="pull-heading">
         <span class="pull-id" id="pull-id"></span>
         <h1 class="pull-title" id="pull-title">読み込み中…</h1>
-        <button type="button" class="pull-archive" id="pull-archive">アーカイブ</button>
+        <div class="picker pull-state">
+          <button type="button" class="picker-trigger" id="pull-state-trigger" aria-haspopup="listbox" title="PR の状態。変えると Claude Code に伝わる">読み込み中…</button>
+          <div class="picker-popover" id="pull-state-popover" hidden>
+            <ul class="picker-options" id="pull-state-options" role="listbox" aria-label="PR の状態"></ul>
+          </div>
+        </div>
       </div>
       <p class="archived-notice" id="archived-notice" role="status" hidden>アーカイブ済み（読み取り専用）。ステータスの変更はできません。</p>
       <div class="pull-meta">

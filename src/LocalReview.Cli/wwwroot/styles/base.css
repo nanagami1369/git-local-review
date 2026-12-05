@@ -27,7 +27,7 @@ button:focus-visible, input:focus-visible {
 }
 
 /* 枠付きのボタン（ツールバー、終了、アーカイブなど） */
-.range-reset, .reload, .fold-toggle, .server-stop {
+.range-reset, .reload, .fold-toggle, .settings-trigger, .server-stop {
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);

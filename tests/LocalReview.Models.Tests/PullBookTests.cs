@@ -86,6 +86,31 @@ public sealed class PullBookTests {
     }
 
     [Fact]
+    public void 同じHeadのリモートPRがあればアーカイブから戻さない() {
+        var (book, first) = PullBook.Empty.Create(Draft("repo", "feature/a"), Now);
+        book = book.ChangeState(first.Pull!.Id, PullState.Archived, Actor.Human, Now)!.Value.Book;
+        var (withSecond, second) = book.Create(Draft("repo", "feature/a"), Now);
+        withSecond = withSecond.ChangeState(second.Pull!.Id, PullState.Remote, Actor.Human, Now)!.Value.Book;
+
+        var (_, result) = withSecond.ChangeState(first.Pull.Id, PullState.Remote, Actor.Human, Now)!.Value;
+
+        Assert.Null(result.Pull);
+        Assert.Equal(second.Pull.Id, result.Duplicate!.Id);
+    }
+
+    [Fact]
+    public void リモートPRとアクティブは行き来できる() {
+        var (book, created) = PullBook.Empty.Create(Draft("repo", "feature/a"), Now);
+        book = book.ChangeState(created.Pull!.Id, PullState.Remote, Actor.Human, Now)!.Value.Book;
+
+        var (after, result) = book.ChangeState(created.Pull.Id, PullState.Active, Actor.Human, Now)!.Value;
+
+        Assert.Equal(PullState.Active, result.Pull!.State);
+        var item = Assert.Single(after.CollectUndeliveredStateChanges(new HashSet<string>(["p-1"])));
+        Assert.Equal(PullState.Active, item.State);
+    }
+
+    [Fact]
     public void すでにその状態なら変化を記録しない() {
         var (book, created) = PullBook.Empty.Create(Draft("repo", "feature/a"), Now);
 

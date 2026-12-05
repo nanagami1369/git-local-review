@@ -1,5 +1,6 @@
 using System.Text.Json;
 using LocalReview.Applications;
+using LocalReview.Models;
 
 namespace LocalReview.Cli.Server;
 
@@ -25,5 +26,11 @@ public sealed class ReviewNotifier(EventHub hub) : IReviewNotifier {
     public void DiffChanged(string pullId) {
         var data = JsonSerializer.Serialize(new PullChangedEvent(pullId), ApiJsonContext.Default.PullChangedEvent);
         _hub.Publish(new ServerEvent("changes", data));
+    }
+
+    /// <inheritdoc/>
+    public void SettingsChanged(AppSettings settings) {
+        var data = JsonSerializer.Serialize(settings, ApiJsonContext.Default.AppSettings);
+        _hub.Publish(new ServerEvent("settings", data));
     }
 }
