@@ -57,14 +57,10 @@
       <div class="pull-heading">
         <span class="pull-id" id="pull-id"></span>
         <h1 class="pull-title" id="pull-title">読み込み中…</h1>
-        <div class="picker pull-state">
-          <button type="button" class="picker-trigger" id="pull-state-trigger" aria-haspopup="listbox" title="PR の状態。変えると Claude Code に伝わる">読み込み中…</button>
-          <div class="picker-popover" id="pull-state-popover" hidden>
-            <ul class="picker-options" id="pull-state-options" role="listbox" aria-label="PR の状態"></ul>
-          </div>
-        </div>
+        <span class="pull-state" id="pull-state" role="status"></span>
+        <div class="pull-moves" id="pull-moves" role="group" aria-label="PR の行き先"></div>
       </div>
-      <p class="archived-notice" id="archived-notice" role="status" hidden>アーカイブ済み（読み取り専用）。ステータスの変更はできません。</p>
+      <p class="archived-notice" id="archived-notice" role="status" hidden>読み取り専用です。ステータスの変更はできません。</p>
       <div class="pull-meta">
         <span class="pull-repository" id="pull-repository"></span>
         <span class="branch-pair" id="branch-pair"></span>

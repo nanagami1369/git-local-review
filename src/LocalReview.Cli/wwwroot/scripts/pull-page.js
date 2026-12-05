@@ -12,7 +12,7 @@ import { registerLocationCopy } from "./location-copy.js";
 import { readPixelToken } from "./format.js";
 import { renderMarkdownDocument } from "./markdown-document.js";
 import { showError } from "./notifications.js";
-import { createPullStatePicker } from "./pull-state-picker.js";
+import { createPullStateMoves } from "./pull-state-moves.js";
 import { listUrl, stateFromListKey } from "./pull-states.js";
 import { pointLabel, sideItems } from "./range-points.js";
 import { createRangeSelector } from "./range-selector.js";
@@ -211,7 +211,7 @@ export async function initPullPage(pullId) {
     document.getElementById("branch-pair").replaceWith(Object.assign(createBranchPair(pull), { id: "branch-pair" }));
     document.title = `${pull.title} - LocalReview`;
     document.getElementById("archived-notice").hidden = pull.state !== "Archived";
-    statePicker.render(pull.state, state.useRemotePulls);
+    stateMoves.render(pull.state, state.useRemotePulls);
     document.getElementById("pull-body").replaceChildren(pull.body
       ? renderMarkdownDocument(pull.body) ?? pull.body
       : Object.assign(document.createElement("p"), { className: "markdown-empty", textContent: "Description はありません。" }));
@@ -284,8 +284,8 @@ export async function initPullPage(pullId) {
   document.getElementById("pull-page").hidden = false;
   // 「← 一覧」は、PR を開く前にいたタブに戻る。PR の今の状態では決めない（アーカイブした後にアーカイブ済みのタブが開かないように）。
   document.getElementById("back-link").href = listUrl(stateFromListKey(new URLSearchParams(location.search).get("from")));
-  const statePicker = createPullStatePicker({
-    onChoose: async (pullState) => {
+  const stateMoves = createPullStateMoves({
+    onMove: async (pullState) => {
       try {
         await api(pullApi("/state"), { method: "PUT", body: JSON.stringify({ state: pullState }) });
         await loadPull();
@@ -297,7 +297,7 @@ export async function initPullPage(pullId) {
   const settingsPanel = createSettingsPanel({
     onChange: (settings) => {
       state.useRemotePulls = settings.useRemotePulls;
-      if (state.pull) { statePicker.render(state.pull.state, state.useRemotePulls); }
+      if (state.pull) { stateMoves.render(state.pull.state, state.useRemotePulls); }
     },
   });
   const pull = await loadPull();

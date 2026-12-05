@@ -39,18 +39,36 @@
   overflow-wrap: anywhere;
 }
 
-/* PR の状態（今の状態を出し、押すとメニューで選ぶ） */
+/* PR の状態のバッジ */
 .pull-state {
   flex: none;
+  align-self: center;
+  padding: 1px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+/* PR を別の状態（行き先）に移すボタン */
+.pull-moves {
+  flex: none;
+  display: flex;
+  gap: 6px;
   margin-left: auto;
   align-self: center;
 }
 
-.pull-state .picker-popover {
-  left: auto;
-  right: 0;
-  width: 320px;
+.pull-move {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  white-space: nowrap;
 }
+
+.pull-move:hover { border-color: var(--accent); color: var(--accent); }
 
 .archived-notice {
   margin: 8px 0 0;
