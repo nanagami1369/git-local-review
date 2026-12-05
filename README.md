@@ -1,25 +1,55 @@
 # LocalReview
 
-Claude Code の作業を、本番の PR（GitHub / Azure DevOps）に出す前に、PR と同じ形でブラウザでレビューするツール。PR を行き先（アクティブ / リモート PR / アーカイブ済み）に移すと Claude Code に伝わる。
+Claude Code が書いたコードを、GitHub や Azure DevOps で PR をレビューするのと同じように、push する前に手元のブラウザでレビューする。
 
-- Claude Code が Base と Head のブランチ、Title、Description を指定して PR を起票する
-- 複数のリポジトリや worktree の PR を、1つの一覧で受け取る
-- PR の差分をサイドバイサイドで見る。範囲は Head のコミット単位で選べる
-- ファイルごとにレビューのステータス（Unreviewed / Reviewed / Pending / Rejected）を付ける
-- PR を行き先に移すと、その PR を待っている Claude Code に伝わる
-- タイトルと Description を、GitHub などの PR に貼れる形でコピーする
-- ファイルを保存すると、画面の差分が自動で更新される
+![PR のファイルタブ。左にファイル一覧、右に左右に並べた差分](docs/images/files.png)
+
+## Claude Code に「PR 出して」と頼む
+
+作業中のブランチで Claude Code に頼むと、Claude Code がタイトルと Description を書いて、ブラウザで PR を開く。そのあと、あなたがレビューを終えるのを待つ。
+
+![概要タブ。Claude Code が書いた Description](docs/images/overview.png)
+
+## 分岐点から今までをまとめてレビューする
+
+差分は、ブランチが分かれた地点から、作業ツリーの今の状態まで。コミットしていない変更も含む。Claude Code がファイルを書き換えると、画面の差分も更新される。
+
+前回見たあとの変更だけを見たいときは、「変更前」でコミットを選ぶ。
+
+![「変更前」で選べるコミットの一覧](docs/images/range.png)
+
+## 見たファイルに Reviewed を付けながら進める
+
+ファイルごとに Reviewed / Pending / Rejected を付けて、どこまで見たかを残す。GitHub の Viewed と同じく、内容が変わったファイルは未レビューに戻る。付けたステータスは自分用のメモで、Claude Code には見えない。
+
+## 直してほしいことは Claude Code に伝える
+
+コードを選んで Ctrl+Shift+C を押すと、場所とコードがコピーされる。Claude Code に貼って、直してほしいことを書く。直した分は差分に反映される。
+
+## レビューが終わったらアーカイブする
+
+右上の「アーカイブ」を押す。この PR を待っていた Claude Code に通知が届き、待機が終わる。
+
+GitHub や Azure DevOps に本番の PR を出すときは、タイトルと Description をコピーして使う。Approve とマージは、そちらで行う。
+
+## PR は1つの一覧に並ぶ
+
+別のリポジトリや worktree で動いている Claude Code の PR も、同じ一覧に並ぶ。
+
+![PR 一覧](docs/images/pull-list.png)
+
+## GitHub に出したあとも手元で追いかける
+
+「設定」で「リモート PR を使う」をオンにして、PR を「リモート PR にする」。Claude Code はその PR を待ち続け、GitHub のレビューを受けて直した分も、ここの同じ PR で見られる。
 
 ## 必要なもの
 
 - Windows
 - git
-- .NET 10 SDK
+- .NET 10 SDK（インストール時にソースからビルドする）
 - Claude Code
 
 ## インストール
-
-リポジトリを clone して、`scripts\install.ps1` を実行する。
 
 ```powershell
 git clone https://github.com/nanagami1369/git-local-review.git
@@ -27,71 +57,51 @@ cd git-local-review
 pwsh -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-`install.ps1` は次を行う。
+スクリプトがビルドして、PATH に追加する。入るのは `lr` コマンドと、Claude Code が `lr` で PR を出すためのスキル。
 
-- ソースから lr をビルドし、`%LOCALAPPDATA%\Programs\LocalReview` に置く。別の場所に置くときは `-InstallDirectory <フォルダー>` を付ける
-- そのフォルダーをユーザーの PATH に追加する
-- スキルを `~\.claude\skills\local-review` にコピーする
-- 作業ツリー単位だった以前のデータ（`%LOCALAPPDATA%\LocalReview\instances`）があれば削除する
+新しいターミナルで `lr --version` が動けば、Claude Code に「PR 出して」と頼める。
 
-入れたら、新しいターミナルで `lr --version` を実行して確かめる。
+<details>
+<summary>インストール先と更新</summary>
 
-## 更新
+`lr` は `%LOCALAPPDATA%\Programs\LocalReview` に、スキルは `~\.claude\skills\local-review` に入る。`lr` を別の場所に置くときは、`install.ps1` に `-InstallDirectory <フォルダー>` を付ける。
 
-`git pull` してから、`install.ps1` をもう一度実行する。起動中の lr があれば、先に `lr stop` で止める。
+更新は、`git pull` してから `install.ps1` をもう一度実行する。lr が起動していれば、先に `lr stop` で止める。
 
-## 使い方
+</details>
 
-Claude Code に「PR 出して」「レビューしよう」と頼む。Claude Code が `lr pr create` で PR を起票し、`lr open` でレビュー画面を開き、`lr wait` で PR の状態の変化を待ち受ける。
+<details>
+<summary>コマンド一覧</summary>
 
-画面では次の操作をする。
-
-1. PR 一覧から PR を選ぶ
-2. 「概要」タブで Description を読む。タイトルと Description は、横のアイコンでコピーできる。Description の文字数は枠の見出しに出る
-3. 「ファイル」タブで、左の一覧からファイルを選び、差分を見る。範囲（変更前 → 変更後）は Head のコミットから選べる
-4. 一覧のマーカーから、ファイルのステータスを付ける
-5. 見終わったら、右上のボタンで PR を行き先に移す。移すと Claude Code に伝わる
-   - 「アーカイブ」: 読み取り専用になり、一覧の「アーカイブ済み」に移る
-   - 「リモート PR にする」: GitHub などに出して、レビュワーの返事を待つ PR の置き場。読み取り専用にはならない
-   - 「アクティブに戻す」: もう一度、自分がレビューする場所に戻す
-
-ステータスは自分の進み具合の記録で、Claude Code には渡さない。
-
-### 設定
-
-右上の「設定」で切り替える。
-
-- **リモート PR を使う**（既定は OFF）: OFF のときは「リモート PR」のタブとボタンを出さず、リモート PR の PR はアクティブのタブに出す
-
-### コマンド
+ふだんは Claude Code がスキルを通して実行する。自分で使うのは主に `lr open` と `lr stop`。
 
 | コマンド | 内容 |
 |---|---|
 | `lr open [<PR ID>]` | レビュー画面を開く。PR ID を省略すると PR 一覧を開く。サーバーが止まっていれば起動する |
 | `lr status` | サーバーと `lr wait` の状態、このリポジトリのアクティブな PR とリモート PR の数を表示する |
 | `lr stop` | サーバーを止める |
-| `lr pr create --base <ブランチ> --title <タイトル> [--head <ブランチ>] [--body <本文> \| --body-file <ファイル>]` | PR を起票する。`--head` を省略すると今のブランチ。`--body-file -` で標準入力から読む。Description の文字数を出す |
-| `lr pr edit <PR ID> [--title] [--body \| --body-file] [--base]` | PR のタイトル、Description、Base を書き換える。Description の文字数を出す |
-| `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す。既定はアーカイブ済み以外（アクティブとリモート PR） |
+| `lr pr create --base <ブランチ> --title <タイトル> [--head <ブランチ>] [--body <本文> \| --body-file <ファイル>]` | PR を作る。`--head` を省略すると今のブランチ。`--body-file -` で標準入力から読む |
+| `lr pr edit <PR ID> [--title] [--body \| --body-file] [--base]` | PR のタイトル、Description、Base を変える |
+| `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す。既定はアーカイブ済み以外 |
 | `lr pr show <PR ID>` | PR の詳細を JSON で出す |
 | `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す |
-| `lr wait [--pull <PR ID>,<PR ID>...]` | 指定した PR の状態が変わるまで待ち、JSON で出す。`--pull` を省略すると、今の作業ツリーのブランチの PR が対象 |
+| `lr wait [--pull <PR ID>,<PR ID>...]` | 指定した PR の状態が変わるまで待ち、JSON で出す。`--pull` を省略すると、今の作業ツリーのブランチの PR を待つ |
 
-サーバーはユーザーごとに1つ起動し、ブラウザも `lr wait` も接続していない状態が30分続くと自動で止まる。
+サーバーはユーザーごとに1つ。ブラウザも `lr wait` もつながっていない状態が30分続くと、自動で止まる。PR とステータスは保存されているので、`lr open` で続きから再開できる。
 
-## ビルド（開発者向け）
+</details>
+
+## ライセンス
+
+[MIT License](LICENSE)
+
+UI には、シンタックスハイライト用に highlight.js（BSD-3-Clause）と highlightjs-cshtml-razor（CC0-1.0）を、Markdown の表示用に markdown-it（MIT）を同梱している。ライセンス表示は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にある。
+
+## 開発
 
 ```powershell
 dotnet build
 dotnet test
 ```
 
-設計は [docs/design.md](docs/design.md) にまとめている。
-
-## ライセンス
-
-[MIT License](LICENSE)
-
-## サードパーティのライセンス
-
-UI のシンタックスハイライトに highlight.js（BSD-3-Clause）と highlightjs-cshtml-razor（CC0-1.0）を、Markdown の表示に markdown-it（MIT）を含めている。ライセンス表示は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にまとめている。
+設計は [docs/design.md](docs/design.md) にある。スクリーンショットには [CodingShare](https://github.com/nanagami1369/CodingShare) のリポジトリを使っている。
