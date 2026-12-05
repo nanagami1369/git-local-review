@@ -67,23 +67,32 @@ public sealed class ReviewStatusService(PullService pullService, DiffService dif
         return new ReviewedChangeSet(changes.Range, changes.Files, statuses);
     }
 
-    /// <summary>PR の今の範囲で表示しているファイルの内容に、ステータスを付ける。</summary>
+    /// <summary>
+    /// 画面で見ていたファイルの内容に、ステータスを付ける。内容の ID は画面が一覧から受け取ったものを使う。
+    /// 押した瞬間の内容を git から求め直さないのは、見ている間に Claude が書き換えたとき、見ていない内容に付けないため（git の呼び出しも省ける）。
+    /// </summary>
     /// <param name="pullId">PR の ID。</param>
     /// <param name="path">ファイルのパス。</param>
+    /// <param name="contentId">画面で見ていた内容の ID。</param>
     /// <param name="status">付けるステータス。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>付けた後のステータス付きの変更の一覧。</returns>
     /// <exception cref="PullArchivedException">PR がアーカイブ済みのとき。</exception>
-    /// <exception cref="ReviewException">ファイルが範囲内の変更に含まれない、または内容を特定できないとき。</exception>
-    public async Task<ReviewedChangeSet> SetStatusAsync(string pullId, string path, ReviewStatus status, CancellationToken cancellationToken) {
-        var pull = await _pullService.GetEditableAsync(pullId, cancellationToken);
-        var changes = await _diffService.GetChangesAsync(pull, cancellationToken);
-        var change = DiffService.FindFile(changes, path)
-            ?? throw new ReviewException($"「{path}」はこの範囲の変更に含まれていません。");
-        if (change.ContentId is null) {
+    /// <exception cref="ReviewException">ファイルが範囲内の変更に含まれない、または内容の ID がないとき。</exception>
+    public async Task<ReviewedChangeSet> SetStatusAsync(string pullId, string path, string? contentId, ReviewStatus status, CancellationToken cancellationToken) {
+        if (string.IsNullOrEmpty(contentId)) {
             throw new ReviewException($"「{path}」の内容を特定できないため、ステータスを付けられません。");
         }
-        await _store.SaveMarkAsync(pullId, new ReviewMark(path, change.ContentId, status, _timeProvider.GetUtcNow()), cancellationToken);
+        var pull = await _pullService.GetEditableAsync(pullId, cancellationToken);
+        var changes = await _diffService.GetLastChangesAsync(pull, cancellationToken);
+        if (DiffService.FindFile(changes, path) is null) {
+            // 最後に取得した一覧の後にファイルが増えた場合に備えて、取得し直してから判断する。
+            changes = await _diffService.GetChangesAsync(pull, cancellationToken);
+            if (DiffService.FindFile(changes, path) is null) {
+                throw new ReviewException($"「{path}」はこの範囲の変更に含まれていません。");
+            }
+        }
+        await _store.SaveMarkAsync(pullId, new ReviewMark(path, contentId, status, _timeProvider.GetUtcNow()), cancellationToken);
         return await AttachStatusesAsync(pullId, changes, cancellationToken);
     }
 }

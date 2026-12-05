@@ -13,7 +13,10 @@ public sealed record PullReviewState(List<ReviewMark>? Marks, string? LastFile);
 /// <param name="Pulls">PR の ID をキーにしたレビューの状態。</param>
 public sealed record ReviewStateDocument(Dictionary<string, PullReviewState>? Pulls);
 
-/// <summary>PR ごとのレビューの状態を <c>review.json</c> に保存する。書き込むのはサーバーのプロセスだけ。</summary>
+/// <summary>
+/// PR ごとのレビューの状態を <c>review.json</c> に保存する。書き込むのはサーバーのプロセスだけなので、最後に読み書きした内容をメモリーに持って使い回す。
+/// 変更の一覧を取得するたびに読むので、ファイルから読み直さない。
+/// </summary>
 /// <param name="directory">ステートファイルを置くフォルダー。</param>
 public sealed class ReviewStateFileStore(AppDirectory directory) : IReviewStateStore {
     /// <summary>状態を書くファイル名。</summary>
@@ -24,6 +27,9 @@ public sealed class ReviewStateFileStore(AppDirectory directory) : IReviewStateS
 
     /// <summary>読み書きを直列化するロック。</summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    /// <summary>最後に読み書きした内容。書き換えずに、書き込むときは新しい辞書を作って置き換える。</summary>
+    private Dictionary<string, PullReviewState>? _cached;
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<ReviewMark>> LoadMarksAsync(string pullId, CancellationToken cancellationToken) {
@@ -83,17 +89,21 @@ public sealed class ReviewStateFileStore(AppDirectory directory) : IReviewStateS
         return new PullReviewState([.. state?.Marks ?? []], state?.LastFile);
     }
 
-    /// <summary>ステートファイルを読む。壊れたファイルは空として扱う。</summary>
-    /// <returns>PR の ID をキーにした状態。</returns>
+    /// <summary>ステートファイルを読む。読むのは最初の1回だけ。壊れたファイルは空として扱う。</summary>
+    /// <returns>PR の ID をキーにした状態の写し。書き換えても、メモリーに持っている内容は変わらない。</returns>
     private Dictionary<string, PullReviewState> Read() {
-        var document = JsonFile.Read(_directory.GetFilePath(FileName), StoreJsonContext.Default.ReviewStateDocument);
-        return new Dictionary<string, PullReviewState>(document?.Pulls ?? [], StringComparer.Ordinal);
+        if (_cached is null) {
+            var document = JsonFile.Read(_directory.GetFilePath(FileName), StoreJsonContext.Default.ReviewStateDocument);
+            _cached = new Dictionary<string, PullReviewState>(document?.Pulls ?? [], StringComparer.Ordinal);
+        }
+        return new Dictionary<string, PullReviewState>(_cached, StringComparer.Ordinal);
     }
 
     /// <summary>ステートファイルを書く。</summary>
     /// <param name="pulls">PR の ID をキーにした状態。</param>
     private void Write(Dictionary<string, PullReviewState> pulls) {
         JsonFile.Write(_directory.GetFilePath(FileName), new ReviewStateDocument(pulls), StoreJsonContext.Default.ReviewStateDocument);
+        _cached = pulls;
     }
 }
 

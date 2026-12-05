@@ -44,6 +44,8 @@ export async function initPullPage(pullId) {
     selectedPath: null,
     /** 最後に描いたファイルの差分と範囲の表示名の JSON。同じなら描き直さない。 */
     lastFileJson: null,
+    /** 最後に差分を取りに行ったときの、範囲と開いているファイルの変更の JSON。同じなら差分を取り直さない。 */
+    lastFileKey: null,
     /** 最後に読み込んだ変更一覧（changes のレスポンス）の JSON。内容が変わったときだけ一覧を作り直すために使う。 */
     lastChangesJson: null,
     /** 作業ツリーの変更を受けて再取得している最中か。 */
@@ -154,6 +156,11 @@ export async function initPullPage(pullId) {
         updateLocationHash();
       }
       if (!unchanged) { renderFileList(); }
+      // 差分は範囲と、開いているファイルの変更（内容の ID を含む）で決まる。どちらも前と同じなら取りに行かない。
+      // Claude がほかのファイルを書き換えている間、開いているファイルの差分を毎回取り直さないため。
+      const fileKey = fileKeyOf(state.range, state.files.find((file) => file.path === state.selectedPath));
+      if (fileKey !== null && fileKey === state.lastFileKey && state.lastFileJson !== null) { return; }
+      state.lastFileKey = fileKey;
       await loadFile();
     } catch (error) {
       showError(error);
@@ -188,10 +195,15 @@ export async function initPullPage(pullId) {
     await loadChanges();
   };
 
+  /** 差分を取り直すかを決めるための値。内容の ID が分からないファイルは毎回取り直す（null）。 */
+  const fileKeyOf = (range, file) => (file?.contentId ? JSON.stringify([range, file]) : null);
+
   const setStatus = async (path, status) => {
     if (statusOf(state.statuses, path) === status) { return; }
+    // 押した瞬間の内容ではなく、見ていた内容（一覧に出している内容の ID）に付ける。
+    const contentId = state.files.find((file) => file.path === path)?.contentId ?? null;
     try {
-      const changes = await api(pullApi("/status"), { method: "PUT", body: JSON.stringify({ path, status }) });
+      const changes = await api(pullApi("/status"), { method: "PUT", body: JSON.stringify({ path, status, contentId }) });
       state.files = changes.files;
       state.statuses = changes.statuses;
     } catch (error) {

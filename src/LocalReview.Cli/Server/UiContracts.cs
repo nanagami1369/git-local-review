@@ -63,7 +63,8 @@ public sealed record PullStateRequest(PullState State);
 /// <summary>ステータスの変更リクエスト。</summary>
 /// <param name="Path">ファイルのパス。</param>
 /// <param name="Status">付けるステータス。</param>
-public sealed record StatusRequest(string Path, ReviewStatus Status);
+/// <param name="ContentId">画面で見ていた内容の ID（変更の一覧の <c>contentId</c>）。</param>
+public sealed record StatusRequest(string Path, ReviewStatus Status, string? ContentId);
 
 /// <summary>PR が起票・更新されたこと、または差分が変わった可能性があることを UI に通知するイベント。</summary>
 /// <param name="PullId">PR の ID。</param>

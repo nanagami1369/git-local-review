@@ -79,6 +79,22 @@ public sealed class DiffService(IGitRepositoryFactory gitFactory, RangeService r
         return GetChangesAsync(pull, cancellationToken);
     }
 
+    /// <summary>
+    /// PR について最後に取得した変更の一覧を、取得した時刻に関係なく返す。まだ取得していなければ取得する。
+    /// 画面は最後に取得した一覧を表示しているので、その一覧に合わせて答えるときに使う。
+    /// </summary>
+    /// <param name="pull">PR。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>範囲と変更の一覧。</returns>
+    public Task<ChangeSet> GetLastChangesAsync(PullRequest pull, CancellationToken cancellationToken) {
+        lock (_recentGate) {
+            if (_recent.TryGetValue(pull.Id, out var recent)) {
+                return Task.FromResult(recent.Changes);
+            }
+        }
+        return GetChangesAsync(pull, cancellationToken);
+    }
+
     /// <summary>PR の今の範囲で1ファイルの差分をサイドバイサイドで取得する。</summary>
     /// <param name="pull">PR。</param>
     /// <param name="path">対象ファイルの new 側のパス。</param>
