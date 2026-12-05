@@ -78,7 +78,7 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | リポジトリ（`--git-common-dir`） | ブランチ、PR |
 | 作業ツリー | 未コミットの変更 |
 | PR | 範囲の選択、ステータス、Head の記録 |
-| Claude Code のセッション | 待ち受けるリポジトリの集合（add-dir で複数になりうる） |
+| Claude Code のセッション | 待ち受ける PR の集合（自分が起票した、または続きを引き受けた PR。add-dir や複数のブランチで複数になりうる） |
 
 1つのブランチをチェックアウトできる作業ツリーは、同じリポジトリの中で1つだけ（git の制約）。そのため、Head の未コミットの変更がどの作業ツリーにあるかは `git worktree list` で一意に決まる。
 
@@ -104,13 +104,13 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | コマンド | 動作 | 主な利用者 |
 |---|---|---|
 | `lr open [<PR ID>]` | サーバーを起動（または再利用）してブラウザを開く。PR ID を省略すると一覧を開く。サーバーの準備ができたら終了する | ユーザー / Claude |
-| `lr status` | サーバーの稼働状況、URL、`lr wait` がこのリポジトリを待ち受けているか、このリポジトリのアクティブな PR とリモート PR の数を分けて出す | ユーザー / Claude |
+| `lr status` | サーバーの稼働状況、URL、このリポジトリの PR のうち `lr wait` が待ち受けているもの、このリポジトリのアクティブな PR とリモート PR の数を分けて出す | ユーザー / Claude |
 | `lr pr create --base <branch> [--head <branch>] --title <title> [--body <text> \| --body-file <path>]` | PR を起票する。`--head` の既定は今のブランチ。`--body-file -` で標準入力から読む | Claude |
 | `lr pr edit <PR ID> [--title <title>] [--body <text> \| --body-file <path>] [--base <branch>]` | Title、Description、Base を書き換える。指定したものだけ変える | Claude |
 | `lr pr list [--archived \| --all]` | このリポジトリの PR を JSON で出す。既定はアーカイブ済み以外（アクティブとリモート PR） | Claude |
 | `lr pr show <PR ID>` | PR の詳細（Title、Description とその文字数、Base、Head、状態）を JSON で出す | Claude |
 | `lr pr unarchive <PR ID>` | アーカイブ済みの PR をアクティブに戻す | Claude |
-| `lr wait [--repo <path>,<path>...]` | 対象のリポジトリで、Claude に未配信のイベントが来るまで待ち、来たら JSON で出して終了する。複数のリポジトリはカンマで区切って1つの `--repo` に渡す（コマンド解析の ConsoleAppFramework は、同じオプションを2回書くと最後の値だけを使うため）。`--repo` を省略すると今のリポジトリが対象 | Claude |
+| `lr wait [--pull <PR ID>,<PR ID>...]` | 指定した PR で、Claude に未配信のイベントが来るまで待ち、来たら JSON で出して終了する。複数の PR はカンマで区切って1つの `--pull` に渡す（コマンド解析の ConsoleAppFramework は、同じオプションを2回書くと最後の値だけを使うため）。`--pull` を省略すると、今の作業ツリーのブランチを Head にした、アーカイブ済みでない PR が対象 | Claude |
 | `lr stop` | サーバーを終了する | ユーザー |
 | `lr serve` | サーバー本体。`lr open` が内部で起動する | 内部用 |
 
@@ -141,14 +141,15 @@ PR としての挙動（差分の取り方、Head の扱い、force push の後�
 | 1 | その他のエラー |
 | 2 | サーバーが起動していない、または git リポジトリの外で実行した |
 | 3 | 指定した PR が存在しない |
-| 4 | 指定したリポジトリのどれかを、別の `lr wait` がすでに待ち受けている |
+| 4 | 指定した PR のどれかを、別の `lr wait` がすでに待ち受けている |
 | 5 | 同じ Head のアーカイブ済みでない PR がすでにある（`lr pr create`、`lr pr unarchive`） |
 | 6 | PR がアーカイブ済みで変更できない（`lr pr edit`） |
 
 ### `lr wait` の詳細
 
 - サーバーに long-poll で接続し、レスポンスが来るまで待つ。期限は設けない
-- 対象はリポジトリの集合。同じリポジトリを待ち受けられる `lr wait` は1つまで。対象が重なる2つ目は終了コード 4 で終わる。重ならなければ、別の Claude Code のセッションが別のリポジトリを同時に待ち受けられる
+- 対象は PR の集合。同じ PR を待ち受けられる `lr wait` は1つまで。対象が重なる2つ目は終了コード 4 で終わる。重ならなければ、同じリポジトリの別の worktree で作業している Claude Code のセッションも、それぞれ自分の PR を同時に待ち受けられる
+- PR の単位で待つのは、セッションが受け取るべきなのは自分の PR の変化だけだから。以前はリポジトリの単位で待っていたので、同じリポジトリの別の worktree のセッションの PR の変化が、先に待ち受けていたセッションに届いていた
 - イベントが来たら、1.5秒待ってその間のイベントもまとめて返す。返したイベントには配信済みフラグを立てる
 - 起動した時点で未配信のイベントがあれば、すぐに返して終了する
 
@@ -373,7 +374,7 @@ Azure DevOps の「更新（Update）」に当たるものを、Head のコミ�
 
 ### Claude の待機状態
 
-- PR 詳細では、その PR のリポジトリを待ち受けている `lr wait` があれば「Claude 待機中」、なければ「Claude 未接続」と出す
+- PR 詳細では、その PR を待ち受けている `lr wait` があれば「Claude 待機中」、なければ「Claude 未接続」と出す
 - PR 一覧では、`lr wait` が1つでも接続していれば「Claude 待機中」と出す
 
 ### 設定
@@ -481,7 +482,7 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 | `GET /api/agent/pulls?repo&state` | `lr pr list` 用 |
 | `GET /api/agent/pulls/{id}` | `lr pr show` 用 |
 | `POST /api/agent/pulls/{id}/unarchive` | `lr pr unarchive` 用 |
-| `GET /api/agent/wait?repo` | `lr wait` 用の long-poll。`repo` は複数指定できる |
+| `GET /api/agent/wait?pull` | `lr wait` 用の long-poll。`pull` は複数指定できる |
 | `POST /api/agent/shutdown` | `lr stop` 用 |
 
 - アーカイブ済みの PR への変更（ステータス、`PATCH`）は拒否する
@@ -545,9 +546,9 @@ UI 向けと Claude 向けでエンドポイントを分ける。Claude 向け�
 - 「レビューしよう」「PR 出して」などで起動する
 - 第3節の手順 2 の順に実行する
 - コードを直したら、Description が実態とずれていないか見直し、ずれていれば `lr pr edit` で直す
-- `lr wait` は Bash のバックグラウンド実行で起動する。add-dir で複数のリポジトリを扱っているときは、PR を起票したリポジトリをカンマで区切ってすべて `--repo` に渡す。終了したら出力を読んで対応し、アーカイブ済みでない PR（アクティブかリモート PR）が残っていればもう一度起動する
+- `lr wait` は Bash のバックグラウンド実行で起動する。今のブランチの PR だけなら引数なしで、ほかにもあればそのセッションの PR をカンマで区切って `--pull` に渡す。終了したら出力を読んで対応し、待ち受けた PR にアーカイブ済みでないもの（アクティブかリモート PR）が残っていればもう一度起動する
 - `lr wait` が終了コード 2 で終わったら `lr open` を実行してからやり直す
-- `pull.archived` を受け取ったら、その PR は閉じたものとして扱う。待ち受けているリポジトリにアーカイブ済みでない PR が残っていなければ、`lr wait` を再起動しない
+- `pull.archived` を受け取ったら、その PR は閉じたものとして扱う。待ち受けた PR にアーカイブ済みでないものが残っていなければ、`lr wait` を再起動しない
 - `pull.remote` を受け取ったら、その PR のローカルのレビューは終わり、レビューがリモート PR に移ったと扱う。PR は閉じず、待ち続ける
 - `pull.activated` を受け取ったら、その PR のローカルのレビューを再開する
 - アーカイブ済みの PR のブランチで作業を再開するときは、新しく起票せず `lr pr unarchive` で戻す
@@ -645,6 +646,7 @@ scripts/install.ps1                     ソースからのインストールと�
 | 24 | PR の状態をメニューで選ぶ形をやめ、今の状態のバッジと、行き先（リモート PR にする、アーカイブ、アクティブに戻す）のボタンにする | 完了 |
 | 25 | タイトルと Description（Markdown）のコピーを、それぞれの横にアイコンで置く | 完了 |
 | 26 | Description の文字数を、画面（Description の枠の見出し）と lr コマンド（`create` / `edit` の出力、`show` の JSON）に出す | 完了 |
+| 27 | `lr wait` をリポジトリの単位から PR の単位にする（`--pull`。省略すると今のブランチの PR）。`lr status` と画面の待機状態も PR の単位にする。Skill の更新 | 完了 |
 
 ### 試作で検証すること
 

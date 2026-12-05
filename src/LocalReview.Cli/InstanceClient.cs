@@ -120,12 +120,12 @@ public sealed class InstanceClient : IDisposable {
         return SendAsync(HttpMethod.Get, $"/api/agent/pulls/{Uri.EscapeDataString(pullId)}", null, RequestTimeout, cancellationToken);
     }
 
-    /// <summary>リポジトリの集合で、Claude に未配信のイベントが来るまで待つ。期限は設けない。</summary>
-    /// <param name="directories">待ち受けるリポジトリの中のフォルダー。</param>
+    /// <summary>PR の集合で、Claude に未配信のイベントが来るまで待つ。期限は設けない。</summary>
+    /// <param name="pullIds">待ち受ける PR の ID。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
     /// <returns>サーバーのレスポンス。</returns>
-    public Task<ServerReply> WaitAsync(IEnumerable<string> directories, CancellationToken cancellationToken) {
-        var query = string.Join('&', directories.Select(directory => $"repo={Uri.EscapeDataString(directory)}"));
+    public Task<ServerReply> WaitAsync(IEnumerable<string> pullIds, CancellationToken cancellationToken) {
+        var query = string.Join('&', pullIds.Select(pullId => $"pull={Uri.EscapeDataString(pullId)}"));
         return SendAsync(HttpMethod.Get, $"/api/agent/wait?{query}", null, Timeout.InfiniteTimeSpan, cancellationToken);
     }
 

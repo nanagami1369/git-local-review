@@ -36,8 +36,8 @@ export async function initPullPage(pullId) {
   const state = {
     /** 表示中の PR（/api/ui/pulls/{id} のレスポンス）。 */
     pull: null,
-    /** lr wait が待ち受けているリポジトリのキー。 */
-    waitingRepositories: [],
+    /** lr wait が待ち受けている PR の ID。 */
+    waitingPulls: [],
     range: null,
     files: [],
     statuses: {},
@@ -61,9 +61,9 @@ export async function initPullPage(pullId) {
   /** アーカイブ済みの PR は読み取り専用。ステータスの変更をできなくする。 */
   const isReadOnly = () => state.pull?.state === "Archived";
 
-  /** この PR のリポジトリを lr wait が待ち受けているかを出す。 */
+  /** この PR を lr wait が待ち受けているかを出す。 */
   const renderAgent = () => {
-    renderAgentState(Boolean(state.pull) && state.waitingRepositories.includes(state.pull.repositoryKey));
+    renderAgentState(Boolean(state.pull) && state.waitingPulls.includes(state.pull.id));
   };
 
   // ---- 部品 ----
@@ -308,8 +308,8 @@ export async function initPullPage(pullId) {
   state.selectedPath = pathFromHash() ?? pull?.lastFile ?? null;
   const connection = connectServer({
     pullId,
-    onAgent: (repositoryKeys) => {
-      state.waitingRepositories = repositoryKeys;
+    onAgent: (pullIds) => {
+      state.waitingPulls = pullIds;
       renderAgent();
     },
     onReconnected: () => {

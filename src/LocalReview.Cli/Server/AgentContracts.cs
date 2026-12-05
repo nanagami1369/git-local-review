@@ -2,11 +2,11 @@ namespace LocalReview.Cli.Server;
 
 /// <summary>サーバーの状態。lr status 用。</summary>
 /// <param name="ProcessId">サーバーのプロセス ID。</param>
-/// <param name="AgentWaiting">lr wait が待機中なら <see langword="true"/>。リポジトリを問い合わせたときは、そのリポジトリを待ち受けているか。</param>
+/// <param name="WaitingPulls">lr wait が待ち受けている PR の ID。リポジトリを問い合わせたときは、そのリポジトリの PR だけ。</param>
 /// <param name="Repository">問い合わせたフォルダーを含むリポジトリの作業ツリーのルート。指定しなかった、またはリポジトリの外なら <see langword="null"/>。</param>
 /// <param name="ActivePulls">そのリポジトリのアクティブな PR の数。</param>
 /// <param name="RemotePulls">そのリポジトリのリモート PR の数。</param>
-public sealed record StatusResponse(int ProcessId, bool AgentWaiting, string? Repository, int ActivePulls, int RemotePulls);
+public sealed record StatusResponse(int ProcessId, IReadOnlyList<string> WaitingPulls, string? Repository, int ActivePulls, int RemotePulls);
 
 /// <summary>Claude に渡す PR。</summary>
 /// <param name="Id">PR の ID。</param>

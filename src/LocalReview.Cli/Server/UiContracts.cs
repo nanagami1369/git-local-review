@@ -3,8 +3,8 @@ using LocalReview.Models;
 namespace LocalReview.Cli.Server;
 
 /// <summary>UI の初期表示に使う情報。</summary>
-/// <param name="WaitingRepositories">lr wait が待ち受けているリポジトリのキー。</param>
-public sealed record SessionResponse(IReadOnlyList<string> WaitingRepositories);
+/// <param name="WaitingPulls">lr wait が待ち受けている PR の ID。</param>
+public sealed record SessionResponse(IReadOnlyList<string> WaitingPulls);
 
 /// <summary>UI の PR 一覧の1件。</summary>
 /// <param name="Id">PR の ID。</param>
@@ -40,7 +40,6 @@ public sealed record PullListResponse(IReadOnlyList<PullSummary> Pulls);
 /// <param name="Base">Base のブランチ名。</param>
 /// <param name="Head">Head のブランチ名。</param>
 /// <param name="State">状態。</param>
-/// <param name="RepositoryKey">リポジトリを識別するキー。lr wait がこの PR のリポジトリを待ち受けているかの判定に使う。</param>
 /// <param name="Repository">リポジトリの作業ツリーのルート（最後に起票した作業ツリー）。</param>
 /// <param name="CreatedAt">起票日時。</param>
 /// <param name="UpdatedAt">最後に更新した日時。</param>
@@ -52,7 +51,6 @@ public sealed record PullDetailResponse(
     string Base,
     string Head,
     PullState State,
-    string RepositoryKey,
     string Repository,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
@@ -72,5 +70,5 @@ public sealed record StatusRequest(string Path, ReviewStatus Status);
 public sealed record PullChangedEvent(string PullId);
 
 /// <summary>lr wait の待機状態を UI に通知するイベント。</summary>
-/// <param name="WaitingRepositories">lr wait が待ち受けているリポジトリのキー。</param>
-public sealed record AgentStateEvent(IReadOnlyList<string> WaitingRepositories);
+/// <param name="WaitingPulls">lr wait が待ち受けている PR の ID。</param>
+public sealed record AgentStateEvent(IReadOnlyList<string> WaitingPulls);

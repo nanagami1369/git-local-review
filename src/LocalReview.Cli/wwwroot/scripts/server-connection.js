@@ -5,7 +5,7 @@ import { showError, showNotice } from "./notifications.js";
 
 /**
  * サーバーに接続する。pullId を渡すと、その PR の差分の変化も受け取る。
- * - onAgent(repositoryKeys): lr wait が待ち受けているリポジトリが分かったとき（最初と、変わるたび）
+ * - onAgent(pullIds): lr wait が待ち受けている PR が分かったとき（最初と、変わるたび）
  * - onReconnected(): 切れていた接続が戻ったとき（切れている間の変化を取り直す）
  * - onPull(data) / onChanges(data): PR の変化、差分の変化
  * - onSettings(settings): 設定が変わったとき（ほかの画面で変えたときも）
@@ -17,7 +17,7 @@ export function connectServer({ pullId, onAgent, onReconnected, onPull, onChange
   const loadSession = async () => {
     try {
       const session = await api("/api/ui/session");
-      onAgent(session.waitingRepositories);
+      onAgent(session.waitingPulls);
     } catch (error) {
       showError(error);
     }
@@ -41,7 +41,7 @@ export function connectServer({ pullId, onAgent, onReconnected, onPull, onChange
       showNotice("サーバーに接続できません。lr open で再開できます。");
     }
   });
-  source.addEventListener("agent", (event) => onAgent(JSON.parse(event.data).waitingRepositories));
+  source.addEventListener("agent", (event) => onAgent(JSON.parse(event.data).waitingPulls));
   source.addEventListener("pull", (event) => onPull?.(JSON.parse(event.data)));
   source.addEventListener("changes", (event) => onChanges?.(JSON.parse(event.data)));
   source.addEventListener("settings", (event) => onSettings?.(JSON.parse(event.data)));

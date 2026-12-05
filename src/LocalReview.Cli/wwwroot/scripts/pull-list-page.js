@@ -129,8 +129,8 @@ export function initPullListPage() {
   });
   const connection = connectServer({
     pullId: null,
-    // 1つでもリポジトリを待ち受けていれば、待機中と出す。
-    onAgent: (repositoryKeys) => renderAgentState(repositoryKeys.length > 0),
+    // 1つでも PR を待ち受けていれば、待機中と出す。
+    onAgent: (pullIds) => renderAgentState(pullIds.length > 0),
     onReconnected: () => {
       settingsPanel.reload();
       load();

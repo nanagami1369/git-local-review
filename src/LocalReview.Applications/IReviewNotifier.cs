@@ -9,8 +9,8 @@ public interface IReviewNotifier {
     void PullChanged(string pullId);
 
     /// <summary>lr wait の待機状態が変わったことを通知する。</summary>
-    /// <param name="repositoryKeys">lr wait が待ち受けているリポジトリのキー。待ち受けている lr wait がなければ空。</param>
-    void AgentWaitingChanged(IReadOnlyList<string> repositoryKeys);
+    /// <param name="pullIds">lr wait が待ち受けている PR の ID。待ち受けている lr wait がなければ空。</param>
+    void AgentWaitingChanged(IReadOnlyList<string> pullIds);
 
     /// <summary>作業ツリーやブランチが変わり、PR の差分が変わった可能性があることを通知する。</summary>
     /// <param name="pullId">差分が変わった可能性のある PR の ID。</param>

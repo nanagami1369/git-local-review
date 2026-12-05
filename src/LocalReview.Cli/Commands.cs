@@ -61,7 +61,7 @@ public sealed class Commands {
         var status = await client.GetStatusAsync(repository?.WorkTreeRoot, cancellationToken);
         Console.WriteLine($"サーバー: 起動中（PID {instance.ProcessId}）");
         Console.WriteLine($"URL: {instance.BaseUrl}/");
-        Console.WriteLine($"lr wait: {(status.AgentWaiting ? "待機中" : "待機していません")}");
+        Console.WriteLine($"lr wait: {(status.WaitingPulls.Count > 0 ? $"{string.Join(", ", status.WaitingPulls)} を待機中" : "待機していません")}");
         if (status.Repository is not null) {
             Console.WriteLine($"リポジトリ: {status.Repository}");
             Console.WriteLine($"アクティブな PR: {status.ActivePulls}");
@@ -71,34 +71,30 @@ public sealed class Commands {
     }
 
     /// <summary>
-    /// 対象のリポジトリで、Claude に未配信のイベント（ユーザーによる PR の状態の変化）が来るまで待ち、来たら JSON で出力して終了する。期限はない。
-    /// Claude Code ではバックグラウンドで実行し、終了したら出力を読んで対応し、アーカイブ済みでない PR が残っていればもう一度実行する。
+    /// 指定した PR で、Claude に未配信のイベント（ユーザーによる PR の状態の変化）が来るまで待ち、来たら JSON で出力して終了する。期限はない。
+    /// Claude Code ではバックグラウンドで実行し、終了したら出力を読んで対応し、待ち受けた PR にアーカイブ済みでないものが残っていればもう一度実行する。
     /// </summary>
-    /// <param name="repo">待ち受けるリポジトリ（の中のフォルダー）。複数のときはカンマで区切る。省略すると今のリポジトリ。</param>
+    /// <param name="pull">待ち受ける PR の ID。複数のときはカンマで区切る。省略すると、今の作業ツリーのブランチを Head にした、アーカイブ済みでない PR。</param>
     /// <param name="cancellationToken">キャンセルトークン。</param>
-    /// <returns>終了コード。git リポジトリの外、またはサーバーが起動していない・終了したら 2、別の lr wait が同じリポジトリを待ち受けていれば 4。</returns>
-    public async Task<int> Wait(string[]? repo = null, CancellationToken cancellationToken = default) {
-        var directories = repo is { Length: > 0 } ? repo.Select(Path.GetFullPath).ToList() : null;
-        if (directories is null) {
-            var repository = await CommandSupport.FindRepositoryAsync(cancellationToken);
-            if (repository is null) {
-                return ExitCodes.NoServer;
-            }
-            directories = [repository.WorkTreeRoot];
-        }
+    /// <returns>終了コード。git リポジトリの外、またはサーバーが起動していない・終了したら 2、PR がなければ 3、別の lr wait が同じ PR を待ち受けていれば 4。</returns>
+    public async Task<int> Wait(string[]? pull = null, CancellationToken cancellationToken = default) {
         using var client = await CommandSupport.ConnectAsync(cancellationToken);
         if (client is null) {
             return ExitCodes.NoServer;
         }
+        var (pullIds, notFoundCode) = pull is { Length: > 0 } ? (pull.ToList(), ExitCodes.Success) : await FindCurrentPullAsync(client, cancellationToken);
+        if (pullIds is null) {
+            return notFoundCode;
+        }
         ServerReply reply;
         try {
-            reply = await client.WaitAsync(directories, cancellationToken);
+            reply = await client.WaitAsync(pullIds, cancellationToken);
         } catch (HttpRequestException) {
             await Console.Error.WriteLineAsync("サーバーとの接続が切れました。lr open でサーバーを起動してから、lr wait をやり直してください。");
             return ExitCodes.NoServer;
         }
         if (reply.StatusCode == HttpStatusCode.Conflict) {
-            await Console.Error.WriteLineAsync("別の lr wait が同じリポジトリをすでに待ち受けています。このコマンドは不要です。");
+            await Console.Error.WriteLineAsync("別の lr wait が同じ PR をすでに待ち受けています。このコマンドは不要です。");
             return ExitCodes.AlreadyWaiting;
         }
         if (reply.StatusCode == HttpStatusCode.ServiceUnavailable) {
@@ -111,6 +107,32 @@ public sealed class Commands {
         var events = JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentEventsResponse)!;
         Console.WriteLine(CliOutput.Serialize(events));
         return ExitCodes.Success;
+    }
+
+    /// <summary>今の作業ツリーのブランチを Head にした、アーカイブ済みでない PR を探す。worktree ごとにセッションを分けていれば、そのセッションの PR になる。</summary>
+    /// <param name="client">サーバーへの接続。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    /// <returns>PR の ID の一覧。見つからなければ、理由を標準エラーに書き、一覧を <see langword="null"/> にして終了コードを添える（git リポジトリの外なら 2、PR がなければ 3）。</returns>
+    private static async Task<(List<string>? PullIds, int ExitCode)> FindCurrentPullAsync(InstanceClient client, CancellationToken cancellationToken) {
+        var repository = await CommandSupport.FindRepositoryAsync(cancellationToken);
+        if (repository is null) {
+            return (null, ExitCodes.NoServer);
+        }
+        if (repository.CurrentBranch is null) {
+            await Console.Error.WriteLineAsync("今の作業ツリーはブランチをチェックアウトしていません（detached HEAD）。--pull で待ち受ける PR を指定してください。");
+            return (null, ExitCodes.NotFound);
+        }
+        var reply = await client.ListPullsAsync(repository.WorkTreeRoot, "open", cancellationToken);
+        if (!reply.IsSuccess) {
+            return (null, ExitCodes.ReportFailure(reply));
+        }
+        var current = JsonSerializer.Deserialize(reply.Body, ApiJsonContext.Default.AgentPullsResponse)!.Pulls
+            .SingleOrDefault(item => string.Equals(item.Head, repository.CurrentBranch, StringComparison.Ordinal));
+        if (current is null) {
+            await Console.Error.WriteLineAsync($"ブランチ「{repository.CurrentBranch}」を Head にした PR がありません。--pull で待ち受ける PR を指定してください。");
+            return (null, ExitCodes.NotFound);
+        }
+        return ([current.Id], ExitCodes.Success);
     }
 
     /// <summary>サーバー本体。lr open が内部で起動する。</summary>

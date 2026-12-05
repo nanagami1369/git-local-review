@@ -12,7 +12,7 @@ public static class UiEndpoints {
     /// <param name="app">登録先の WebApplication。</param>
     public static void Map(WebApplication app) {
         var ui = app.MapGroup("/api/ui");
-        ui.MapGet("/session", (AgentInbox inbox) => new SessionResponse(inbox.WaitingRepositories()));
+        ui.MapGet("/session", (AgentInbox inbox) => new SessionResponse(inbox.WaitingPulls()));
         ui.MapGet("/pulls", ListPullsAsync);
         ui.MapGet("/pulls/{id}", GetPullAsync);
         ui.MapPut("/pulls/{id}/state", (string id, PullStateRequest request, PullService pulls, CancellationToken cancellationToken) =>
@@ -66,7 +66,7 @@ public static class UiEndpoints {
         var pull = await pulls.GetAsync(id, cancellationToken);
         var lastFile = await stateStore.LoadLastFileAsync(id, cancellationToken);
         return new PullDetailResponse(
-            pull.Id, pull.Title, pull.Body, pull.Base, pull.Head, pull.State, pull.RepositoryKey, pull.WorkTreeRoot, pull.CreatedAt, pull.UpdatedAt, lastFile);
+            pull.Id, pull.Title, pull.Body, pull.Base, pull.Head, pull.State, pull.WorkTreeRoot, pull.CreatedAt, pull.UpdatedAt, lastFile);
     }
 
     /// <summary>

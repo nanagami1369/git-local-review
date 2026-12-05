@@ -31,7 +31,7 @@ public static class AgentEndpoints {
     private static async Task<StatusResponse> GetStatusAsync(
         string? directory, AgentInbox inbox, PullService pulls, CancellationToken cancellationToken) {
         if (string.IsNullOrEmpty(directory)) {
-            return new StatusResponse(Environment.ProcessId, inbox.WaitingRepositories().Count > 0, null, 0, 0);
+            return new StatusResponse(Environment.ProcessId, inbox.WaitingPulls(), null, 0, 0);
         }
         var location = await pulls.LocateAsync(directory, cancellationToken);
         var repositoryPulls = (await pulls.ListAsync(cancellationToken))
@@ -39,7 +39,7 @@ public static class AgentEndpoints {
             .ToList();
         return new StatusResponse(
             Environment.ProcessId,
-            inbox.IsWaiting(location.Key),
+            [.. repositoryPulls.Where(pull => inbox.IsWaiting(pull.Id)).Select(pull => pull.Id)],
             location.WorkTreeRoot,
             repositoryPulls.Count(pull => pull.State == PullState.Active),
             repositoryPulls.Count(pull => pull.State == PullState.Remote));
@@ -131,31 +131,31 @@ public static class AgentEndpoints {
     }
 
     /// <summary>
-    /// lr wait の long-poll。指定したリポジトリで、Claude に未配信のイベントが来るまでレスポンスを返さない。
+    /// lr wait の long-poll。指定した PR で、Claude に未配信のイベントが来るまでレスポンスを返さない。
     /// 待っている間は利用中として数えるので、Claude が待機している間はサーバーが自動で終了しない。
     /// </summary>
     /// <param name="context">HttpContext。</param>
-    /// <param name="repo">待ち受けるリポジトリの中のフォルダー。複数指定できる。</param>
-    /// <param name="pulls">PR サービス。リポジトリの特定に使う。</param>
+    /// <param name="pull">待ち受ける PR の ID。複数指定できる。</param>
+    /// <param name="pulls">PR サービス。PR があるかの確認に使う。</param>
     /// <param name="inbox">Claude へのイベント配信。</param>
     /// <param name="activity">アクティビティトラッカー。</param>
     /// <param name="lifetime">アプリケーションのライフタイム。</param>
-    /// <returns>配信するイベント。別の lr wait が同じリポジトリを待ち受けていれば 409、サーバーが終了するなら 503。</returns>
+    /// <returns>配信するイベント。PR がなければ 404、別の lr wait が同じ PR を待ち受けていれば 409、サーバーが終了するなら 503。</returns>
     private static async Task<IResult> WaitAsync(
-        HttpContext context, string[] repo, PullService pulls, AgentInbox inbox, ActivityTracker activity, IHostApplicationLifetime lifetime) {
-        if (repo.Length == 0) {
-            throw new ReviewException("待ち受けるリポジトリを指定してください。");
+        HttpContext context, string[] pull, PullService pulls, AgentInbox inbox, ActivityTracker activity, IHostApplicationLifetime lifetime) {
+        if (pull.Length == 0) {
+            throw new ReviewException("待ち受ける PR を指定してください。");
         }
-        var repositoryKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var directory in repo) {
-            repositoryKeys.Add((await pulls.LocateAsync(directory, context.RequestAborted)).Key);
+        var pullIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pullId in pull) {
+            pullIds.Add((await pulls.GetAsync(pullId.Trim(), context.RequestAborted)).Id);
         }
         using var connection = activity.Connect();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
         try {
-            var result = await inbox.WaitAsync(repositoryKeys, linked.Token);
+            var result = await inbox.WaitAsync(pullIds, linked.Token);
             if (result.IsBusy) {
-                return Results.Json(new ErrorResponse("別の lr wait が同じリポジトリをすでに待ち受けています。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status409Conflict);
+                return Results.Json(new ErrorResponse("別の lr wait が同じ PR をすでに待ち受けています。"), ApiJsonContext.Default.ErrorResponse, statusCode: StatusCodes.Status409Conflict);
             }
             var events = result.PullEvents
                 .Select(item => new AgentEventView(ToEventType(item.State), ToReference(item.Pull)))

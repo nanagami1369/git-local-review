@@ -17,8 +17,8 @@ public sealed class ReviewNotifier(EventHub hub) : IReviewNotifier {
     }
 
     /// <inheritdoc/>
-    public void AgentWaitingChanged(IReadOnlyList<string> repositoryKeys) {
-        var data = JsonSerializer.Serialize(new AgentStateEvent(repositoryKeys), ApiJsonContext.Default.AgentStateEvent);
+    public void AgentWaitingChanged(IReadOnlyList<string> pullIds) {
+        var data = JsonSerializer.Serialize(new AgentStateEvent(pullIds), ApiJsonContext.Default.AgentStateEvent);
         _hub.Publish(new ServerEvent("agent", data));
     }
 
