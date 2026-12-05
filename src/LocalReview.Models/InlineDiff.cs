@@ -5,6 +5,11 @@ namespace LocalReview.Models;
 /// <param name="Length">範囲の長さ。</param>
 public sealed record TextSpan(int Start, int Length);
 
+/// <summary>削除行と追加行を比べた結果。</summary>
+/// <param name="Changes">行の中で変わった範囲。</param>
+/// <param name="Similarity">似ている度合い。空白を除く文字数で、共通する部分が両方の行の平均に占める割合（0〜1）。</param>
+public sealed record InlineComparison(InlineChanges Changes, double Similarity);
+
 /// <summary>対にした削除行と追加行の、行の中で変わった範囲。</summary>
 /// <param name="Old">削除行の中で変わった範囲。</param>
 /// <param name="New">追加行の中で変わった範囲。</param>
@@ -20,7 +25,7 @@ public static class InlineDiff {
 
     /// <summary>
     /// 共通する部分の割合の下限。空白を除く文字数で、共通する部分が両方の行の平均のこれ未満なら、別の行どうしとみなして比べない。
-    /// 削除行と追加行は上から順に対にするだけなので、関係のない行どうしが対になることがあるため。
+    /// 削除行と追加行を対にするときも、この割合に満たない組は対の候補にしない。
     /// </summary>
     private const double MinCommonRatio = 0.4;
 
@@ -29,6 +34,21 @@ public static class InlineDiff {
     /// <param name="newText">追加行の内容。</param>
     /// <returns>変わった範囲。行が長すぎるか、共通する部分が少なすぎるときは <see langword="null"/>（行全体が変わったものとして扱う）。</returns>
     public static InlineChanges? Compute(string oldText, string newText) {
+        return Compare(oldText, newText)?.Changes;
+    }
+
+    /// <summary>行を語に分けたときの語の数を数える。比べる手間の見積もりに使う。</summary>
+    /// <param name="text">行の内容。</param>
+    /// <returns>語の数。</returns>
+    public static int CountTokens(string text) {
+        return Tokenize(text).Count;
+    }
+
+    /// <summary>削除行と追加行を比べ、行の中で変わった範囲と、似ている度合いを求める。</summary>
+    /// <param name="oldText">削除行の内容。</param>
+    /// <param name="newText">追加行の内容。</param>
+    /// <returns>比べた結果。行が長すぎるか、共通する部分が少なすぎるときは <see langword="null"/>（別の行どうしとみなす）。</returns>
+    public static InlineComparison? Compare(string oldText, string newText) {
         var oldTokens = Tokenize(oldText);
         var newTokens = Tokenize(newText);
         if ((long)oldTokens.Count * newTokens.Count > MaxTokenProduct) {
@@ -45,7 +65,8 @@ public static class InlineDiff {
         if (averageLength > 0 && commonLength < averageLength * MinCommonRatio) {
             return null;
         }
-        return new InlineChanges(CollectChanges(oldTokens, oldCommon), CollectChanges(newTokens, newCommon));
+        var changes = new InlineChanges(CollectChanges(oldTokens, oldCommon), CollectChanges(newTokens, newCommon));
+        return new InlineComparison(changes, averageLength > 0 ? Math.Min(1.0, commonLength / averageLength) : 1.0);
     }
 
     /// <summary>行を語に分ける。</summary>

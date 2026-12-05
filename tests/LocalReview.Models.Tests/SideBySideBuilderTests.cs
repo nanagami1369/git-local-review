@@ -13,7 +13,43 @@ public sealed class SideBySideBuilderTests {
     }
 
     [Fact]
-    public void 連続する削除行と追加行は上から順に対にする() {
+    public void 行を足して数がずれても似ている行どうしを対にする() {
+        var diff = Diff(new DiffHunk(1, 1, [
+            Deleted(1, "foo(1);"), Deleted(2, "bar(2);"),
+            Added(1, "log(\"start\");"), Added(2, "foo(10);"), Added(3, "bar(20);"),
+        ]));
+
+        var rows = SideBySideBuilder.Build(diff);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Null(rows[0].Left);
+        Assert.Equal("log(\"start\");", rows[0].Right!.Text);
+        Assert.Equal(("foo(1);", "foo(10);"), (rows[1].Left!.Text, rows[1].Right!.Text));
+        Assert.Equal([new TextSpan(4, 1)], rows[1].Left!.Changes);
+        Assert.Equal([new TextSpan(4, 2)], rows[1].Right!.Changes);
+        Assert.Equal(("bar(2);", "bar(20);"), (rows[2].Left!.Text, rows[2].Right!.Text));
+        Assert.NotNull(rows[2].Right!.Changes);
+    }
+
+    [Fact]
+    public void 行を消して数がずれても似ている行どうしを対にする() {
+        var diff = Diff(new DiffHunk(1, 1, [
+            Deleted(1, "var first = 1;"), Deleted(2, "Remove();"), Deleted(3, "var second = 2;"),
+            Added(1, "var first = 10;"), Added(2, "var second = 20;"),
+        ]));
+
+        var rows = SideBySideBuilder.Build(diff);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(("var first = 1;", "var first = 10;"), (rows[0].Left!.Text, rows[0].Right!.Text));
+        Assert.Equal("Remove();", rows[1].Left!.Text);
+        Assert.Null(rows[1].Right);
+        Assert.Equal(("var second = 2;", "var second = 20;"), (rows[2].Left!.Text, rows[2].Right!.Text));
+        Assert.NotNull(rows[2].Left!.Changes);
+    }
+
+    [Fact]
+    public void 似ていない削除行と追加行は上から順に並べる() {
         var diff = Diff(new DiffHunk(1, 1, [
             Deleted(1, "old1"), Deleted(2, "old2"), Added(1, "new1"), Added(2, "new2"), Added(3, "new3"),
         ]));
