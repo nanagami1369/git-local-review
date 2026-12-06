@@ -1,6 +1,8 @@
 # LocalReview
 
-Claude Code が書いたコードを、GitHub や Azure DevOps で PR をレビューするのと同じように、push する前に手元のブラウザでレビューする。
+Claude Code に任せた作業が終わった。コミットは8つ、触ったファイルは16。チームに PR を出す前に、一度自分の目で通して見ておきたい。でも、いつもの PR の画面は、push したあとでないと見られない。
+
+LocalReview は、その画面を手元で開く。まだ何も外に出さないうちに。
 
 ![PR のファイルタブ。左にファイル一覧、右に左右に並べた差分](docs/images/files.png)
 

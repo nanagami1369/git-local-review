@@ -1,6 +1,8 @@
 # LocalReview
 
-Review the code Claude Code wrote the way you review a pull request on GitHub or Azure DevOps — in your own browser, before you push.
+Claude Code has finished the task you gave it. Eight commits, sixteen files touched. Before you open a PR for your team, you want to read through it yourself once. But the PR view you're used to only exists after you push.
+
+LocalReview opens that view on your machine, before anything leaves it.
 
 ![The Files tab of a pull request: the file list on the left, a side-by-side diff on the right](docs/images/files.png)
 
